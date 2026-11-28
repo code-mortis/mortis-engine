@@ -21,7 +21,13 @@ from .contracts import (
 )
 
 
-async def ask(item, session, task, context, key, options, *, prepared=False, pin=None, legacy_contexts=None):
+def _missing_source_feedback(paths):
+    return {"kind": "evidence", "required_paths": paths,
+            "reason": "Use available_paths and complete sources already supplied. Missing evidence requires uncertainty."}
+
+
+async def ask(item, session, task, context, key, options, *, prepared=False, pin=None, legacy_contexts=None,
+              retain_recovery=None):
     model, selected = {"analysis": (SecurityAnalysis, SecurityAnalysisSelection),
         "assessment": (SecurityAssessment, SecurityAssessmentSelection),
         "verification": (SecurityFix, SecurityFixSelection)}[task]
@@ -78,6 +84,7 @@ async def ask(item, session, task, context, key, options, *, prepared=False, pin
             "verification": "Verify the original security defect against both revisions. Absence from a scan never proves a fix. Fixed requires an actual change, original and current citations, and an explanation ruling out the original trigger.",
         }[task] + " " + policy.instructions(task)
     feedback = None
+    replay_feedback = None
     source_ids = {}
     unavailable_sources = set()
     output_limit_recovery_used = False
@@ -134,10 +141,14 @@ async def ask(item, session, task, context, key, options, *, prepared=False, pin
         request_options = {"instructions": instructions, "schema": schema, "effort": options["effort"],
                            "max_output_tokens": options.get("max_output_tokens")}
         request_context = payload.compact_evidence(supplied)
-        cached = session.records.get((stage, task_key)) if legacy_contexts else None
+        cached = getattr(session, "records", {}).get((stage, task_key)) if legacy_contexts or replay_feedback else None
         if cached and planning.fingerprint(
                 session.request(stage, task_key, context=request_context, **request_options).model_dump()) != cached[0]:
-            for variant in legacy_contexts(supplied):
+            if replay_feedback:
+                variants = ({**supplied, "validation_feedback": engine.redacted_context(item, replay_feedback)},)
+            else:
+                variants = legacy_contexts(supplied)
+            for variant in variants:
                 alternative = payload.compact_evidence(variant)
                 request = session.request(stage, task_key, context=alternative, **request_options)
                 if planning.fingerprint(request.model_dump()) == cached[0]:
@@ -168,6 +179,8 @@ async def ask(item, session, task, context, key, options, *, prepared=False, pin
                 token_budget=options.get({"analysis": "token_budget", "assessment": "assessment_token_budget",
                                           "verification": "verification_token_budget"}[task]),
                 timeout=timeout)
+            if task == "analysis" and retain_recovery is not None and isinstance(result, dict) and result.get("findings"):
+                retain_recovery(result["findings"], sorted(context["sources"]["current"]))
         if not isinstance(result, dict):
             raise ValueError("Security inference returned an invalid result.")
         requested = result["required_paths"]
@@ -186,60 +199,49 @@ async def ask(item, session, task, context, key, options, *, prepared=False, pin
         if attempt == 3:
             break
         unavailable = []
+        absent_originals = set()
         added_source = False
-        for path in dict.fromkeys(requested):
-            if path not in context["available_paths"]:
+        current = context["sources"]["current"]
+        requested_paths = dict.fromkeys(requested)
+        for path in requested_paths:
+            # Legacy passes gave feedback when a request repeated a supplied current path.
+            if path not in context["available_paths"] or (not modern and path in current):
                 unavailable.append(path)
                 continue
-            if modern:
-                if path not in context["sources"]["current"]:
-                    if len(context["sources"]["current"]) >= 100:
-                        raise ValueError("Security source requests reached the 100-file evidence limit.")
-                    try:
-                        context["sources"]["current"][path] = item.source(path)
-                    except ValueError:
-                        unavailable_sources.add(("current", path))
-                        unavailable.append(path)
-                        continue
-                    unavailable_sources.discard(("current", path))
-                    added_source = True
-                if task == "verification" and path not in context["sources"].get("original", {}):
-                    try:
-                        context["sources"].setdefault("original", {})[path] = item.source(
-                            path, context["original_sha"])
-                    except ValueError:
-                        unavailable_sources.add(("original", path))
-                        unavailable.append(path)
-                    else:
-                        unavailable_sources.discard(("original", path))
-                        added_source = True
-                continue
-
-            # Keep legacy saved-run feedback and request construction byte-for-byte stable.
-            if path in context["sources"]["current"]:
-                unavailable.append(path)
-                continue
-            if len(context["sources"]["current"]) >= 100:
-                raise ValueError("Security source requests reached the 100-file evidence limit.")
-            try:
-                context["sources"]["current"][path] = item.source(path)
-            except ValueError:
-                unavailable_sources.add(("current", path))
-                unavailable.append(path)
-                continue
-            unavailable_sources.discard(("current", path))
-            added_source = True
-            if task == "verification":
+            if path not in current:
+                if len(current) >= 100:
+                    raise ValueError("Security source requests reached the 100-file evidence limit.")
                 try:
-                    context["sources"].setdefault("original", {})[path] = item.source(path, context["original_sha"])
+                    current[path] = item.source(path)
                 except ValueError:
-                    unavailable_sources.add(("original", path))
-                else:
-                    unavailable_sources.discard(("original", path))
+                    unavailable_sources.add(("current", path))
+                    unavailable.append(path)
+                    continue
+                unavailable_sources.discard(("current", path))
+                added_source = True
+            if task != "verification" or (modern and path in context["sources"].get("original", {})):
+                continue
+            try:
+                original = item.historical_source(path, context["original_sha"])
+            except ValueError:
+                unavailable_sources.add(("original", path))
+                if modern:
+                    unavailable.append(path)
+                continue
+            unavailable_sources.discard(("original", path))
+            if original is not None:
+                context["sources"].setdefault("original", {})[path] = original
+                added_source = True
+            elif modern:
+                absent_originals.add(path)
         feedback = None
+        replay_feedback = None
+        if absent_originals:
+            # Earlier v2 requests treated proven historical absence as missing evidence.
+            replay_feedback = _missing_source_feedback([path for path in requested_paths
+                                                        if path in unavailable or path in absent_originals])
         if unavailable:
-            feedback = {"kind": "evidence", "required_paths": unavailable,
-                        "reason": "Use available_paths and complete sources already supplied. Missing evidence requires uncertainty."}
+            feedback = _missing_source_feedback(unavailable)
         elif not added_source:
             feedback = {"kind": "evidence", "required_paths": [],
                         "reason": "The requested source is already present. Use its supplied content and do not request it again."}

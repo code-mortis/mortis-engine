@@ -1,12 +1,14 @@
 import asyncio
+from types import MethodType
 
 import pytest
 
 from mortis_engine.llm_http import InferenceError
-from mortis_engine.review import file_policy
+from mortis_engine.review import file_policy, planning
 from mortis_engine.schemas import Usage
-from mortis_engine.security_scans import policy
+from mortis_engine.security_scans import engine, policy
 from mortis_engine.security_scans.inference import ask
+from mortis_engine.workflow import Session as WorkflowSession
 
 SHA = "a" * 40
 
@@ -38,6 +40,9 @@ class Item:
         if path not in self.sources:
             raise ValueError("Fixture source is unavailable.")
         return self.sources[path]
+
+    def historical_source(self, path, sha):
+        return self.source(path, sha)
 
     @staticmethod
     def redact(value):
@@ -184,14 +189,8 @@ def test_known_output_limit_uses_one_distinct_key_with_same_cap_and_effort(tmp_p
     assert complete is True
 
 
-@pytest.mark.parametrize("citation", ["source_1", "source_2", "unavailable"])
-def test_analysis_recovery_keeps_a_distinct_proposal_on_a_reported_line(tmp_path, citation):
-    item = Item(tmp_path)
-    context = analysis_context(item)
-    context["sources"]["current"]["src/support.py"] = item.sources["src/support.py"]
-    context["reported_checks"] = [{"rule": "CODE-1", "title": "Missing function annotation",
-                                   "start_line": 1, "end_line": 1}]
-    proposal = {
+def recovery_proposal(citation="source_1"):
+    return {
         "title": "Missing validation before normalization",
         "category": "validation",
         "severity": "low",
@@ -201,6 +200,16 @@ def test_analysis_recovery_keeps_a_distinct_proposal_on_a_reported_line(tmp_path
         "verification": "Check how the function handles invalid values.",
         "evidence": [{"source_id": citation, "start_line": 1, "end_line": 1}],
     }
+
+
+@pytest.mark.parametrize("citation", ["source_1", "source_2", "unavailable"])
+def test_analysis_recovery_keeps_a_distinct_proposal_on_a_reported_line(tmp_path, citation):
+    item = Item(tmp_path)
+    context = analysis_context(item)
+    context["sources"]["current"]["src/support.py"] = item.sources["src/support.py"]
+    context["reported_checks"] = [{"rule": "CODE-1", "title": "Missing function annotation",
+                                   "start_line": 1, "end_line": 1}]
+    proposal = recovery_proposal(citation)
     session = Session([
         InferenceError("output_limit", "limited", usage=Usage(total_tokens=2048), consumption_unknown=False),
         {"findings": [proposal], "required_paths": []},
@@ -225,17 +234,26 @@ def test_analysis_recovery_keeps_a_distinct_proposal_on_a_reported_line(tmp_path
     }]
 
 
-def test_output_limit_recovery_runs_only_once_across_source_passes(tmp_path):
+@pytest.mark.parametrize("code", ["output_limit", "budget"])
+def test_failed_follow_up_preserves_validated_recovery_proposals(tmp_path, code):
     item = Item(tmp_path)
+    error = InferenceError(code, "Follow-up failed.", usage=Usage(total_tokens=2048), consumption_unknown=False)
     session = Session([
         InferenceError("output_limit", "limited", usage=Usage(total_tokens=2048), consumption_unknown=False),
-        {"findings": [], "required_paths": ["src/support.py"]},
-        InferenceError("output_limit", "limited again", usage=Usage(total_tokens=2048), consumption_unknown=False),
+        {"findings": [recovery_proposal()], "required_paths": ["src/support.py"]},
+        error,
     ])
+    retained = []
 
-    with pytest.raises(InferenceError):
-        asyncio.run(ask(item, session, "analysis", analysis_context(item), "analysis:assigned", options()))
+    with pytest.raises(InferenceError) as exc:
+        asyncio.run(ask(item, session, "analysis", analysis_context(item), "analysis:assigned", options(),
+                        retain_recovery=lambda findings, paths: retained.append((findings, paths))))
 
+    assert exc.value is error
+    (findings, paths), = retained
+    assert paths == ["src/assigned.py"]
+    assert [row["title"] for row in findings] == [recovery_proposal()["title"]]
+    assert findings[0]["evidence"][0]["quote"] == "def assigned(value):\n"
     assert [call["key"] for call in session.calls] == [
         "analysis:assigned:pass:0",
         "analysis:assigned:pass:0:output-limit-recovery:v2",
@@ -339,3 +357,81 @@ def test_v2_verification_can_request_original_source_when_current_is_already_sup
     assert result["verdict"] == "fixed"
     assert complete is True
     assert item.reads == [("src/assigned.py", "b" * 40)]
+
+
+def verification_follow_up(item, monkeypatch, tree_result):
+    original = "b" * 40
+    path = "src/support.py"
+    source = item.source
+    item.env = {}
+    item.git = object()
+    item.historical_source = MethodType(engine.Snapshot.historical_source, item)
+    tree_reads = []
+
+    def read(source_path, sha=None):
+        if (source_path, sha) == (path, original):
+            raise ValueError("Cannot load original supporting file.")
+        return source(source_path, sha)
+
+    def tree(repo, env, *args, **kwargs):
+        assert args == ("ls-tree", "-z", original, "--", path)
+        tree_reads.append(args)
+        if tree_result is None:
+            raise ValueError("Cannot read the original Git tree.")
+        return tree_result
+
+    monkeypatch.setattr(item, "source", read)
+    monkeypatch.setattr(engine.git_source, "git", tree)
+    context = {"finding": {"path": "src/assigned.py"}, "original_sha": original, "head_sha": SHA,
+               "diff": "Added a guard helper.", "sources": {
+                   revision: {"src/assigned.py": item.sources["src/assigned.py"]} for revision in ("original", "current")}}
+    first = {"verdict": "uncertain", "explanation": "Need the guard implementation.", "change_explanation": "",
+             "original_issue_present": False, "evidence": [], "required_paths": [path]}
+    fixed = {"verdict": "fixed", "explanation": "The guard blocks the original trigger.",
+             "change_explanation": "The new helper validates the input.", "original_issue_present": True,
+             "evidence": [{"source_id": ref, "start_line": 1, "end_line": 1} for ref in ("source_1", "source_2", "source_3")],
+             "required_paths": []}
+    return context, [first, fixed], tree_reads
+
+
+@pytest.mark.parametrize("marker", [None, policy.SCAN_POLICY])
+@pytest.mark.parametrize("tree_result, complete", [("", True), ("regular file entry", False), (None, False)])
+def test_verification_distinguishes_new_support_from_unreadable_original(tmp_path, monkeypatch, marker, tree_result, complete):
+    item = Item(tmp_path)
+    context, responses, tree_reads = verification_follow_up(item, monkeypatch, tree_result)
+    session = Session(responses)
+
+    verdict, paths, coverage_complete = asyncio.run(
+        ask(item, session, "verification", context, "verification:one", options(marker)))
+
+    assert coverage_complete is complete
+    assert verdict["verdict"] == ("fixed" if complete else "uncertain")
+    assert paths == ["src/assigned.py", "src/support.py"]
+    assert len(tree_reads) == 1
+    feedback = session.calls[1]["context"].get("validation_feedback")
+    if marker and not complete:
+        assert feedback["required_paths"] == ["src/support.py"]
+    else:
+        assert feedback is None
+
+
+def test_verification_replays_old_feedback_for_historical_absence(tmp_path, monkeypatch):
+    item = Item(tmp_path)
+    context, responses, _ = verification_follow_up(item, monkeypatch, "")
+    session = Session(responses)
+    asyncio.run(ask(item, session, "verification", context, "verification:one", options()))
+    follow_up = session.calls[1]
+    old_feedback = {"kind": "evidence", "required_paths": ["src/support.py"],
+                    "reason": "Use available_paths and complete sources already supplied. Missing evidence requires uncertainty."}
+    session = Session(responses)
+    session.request = WorkflowSession({}, {}, run_id="verification-fixture").request
+    stage, key = follow_up["stage"], follow_up["key"]
+    old_request = session.request(stage, key, context={**follow_up["context"], "validation_feedback": old_feedback},
+                                  **{field: follow_up[field] for field in ("instructions", "schema", "effort", "max_output_tokens")})
+    session.records[stage, key] = (planning.fingerprint(old_request.model_dump()), None, None)
+
+    verdict, _, complete = asyncio.run(ask(item, session, "verification", context, "verification:one", options()))
+
+    assert verdict["verdict"] == "fixed"
+    assert complete is True
+    assert session.calls[1]["context"]["validation_feedback"] == old_feedback

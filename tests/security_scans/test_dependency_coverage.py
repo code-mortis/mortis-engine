@@ -29,6 +29,18 @@ def test_dependency_coverage_requires_a_matching_parser_for_each_manifest():
     assert set(result["dependency_targets"]["nested/uv.lock"]) == {"uv"}
 
 
+@pytest.mark.parametrize("filename", ["pylock.toml", "pylock.production.toml"])
+def test_dependency_coverage_recognizes_pep_751_lockfiles(filename):
+    path = "nested/" + filename
+    paths = ["nested/pyproject.toml", path]
+    packages = [{"Name": "shared", "Version": "1.0"}]
+    assert normalize(paths, target(path, "pylock", Packages=packages))["dependency_problems"] == []
+    assert normalize(paths, target(path, "pip", Packages=packages))["dependency_problems"] == [
+        "Dependency inventory is unavailable for nested/pyproject.toml; a supported resolved dependency file is required.",
+        f"Dependency target was not successfully analyzed: {path}",
+    ]
+
+
 @pytest.mark.parametrize("row", [
     target("package-lock.json", "npm"),
     target("package-lock.json", "npm", Packages=None),
@@ -225,6 +237,40 @@ def test_dependency_fix_matches_the_same_project_and_ecosystem(changed_dependenc
     assert service.deterministic_fix(item, evidence, result)["verdict"] == "fixed"
     result["dependency_targets"]["yarn.lock"] = {"yarn": [{"name": "shared", "version": "1.0.0"}]}
     assert service.deterministic_fix(item, evidence, result)["verdict"] == "still_present"
+
+
+@pytest.mark.parametrize(("replacement", "package_type", "version", "expected"), [
+    ("nested/yarn.lock", "yarn", "1.0.0", "uncertain"),
+    ("nested/yarn.lock", "yarn", "1.5.0", "uncertain"),
+    ("nested/uv.lock", "uv", "1.0.0", "fixed"),
+    ("yarn.lock", "yarn", "2.0.0", "fixed"),
+    (None, None, None, "fixed"),
+])
+def test_dependency_fix_distinguishes_moved_and_removed_locks(changed_dependency, replacement, package_type,
+                                                            version, expected):
+    item, evidence = changed_dependency
+    item.inventory.clear()
+    item.current_source = lambda path: None
+    result = {"metadata": {"database_fresh": True}, "dependency_targets": {}}
+    if replacement is not None:
+        item.inventory[replacement] = {}
+        result["dependency_targets"][replacement] = {package_type: [{"name": "shared", "version": version}]}
+
+    assert service.deterministic_fix(item, evidence, result)["verdict"] == expected
+
+
+def test_empty_replacement_lock_does_not_cover_a_moved_dependency(changed_dependency):
+    item, evidence = changed_dependency
+    evidence.update(path="yarn.lock", package_type="yarn")
+    item.renamed = lambda original, path: path
+    item.current_source = lambda path: None
+    item.inventory["app/package-lock.json"] = {}
+    result = {"metadata": {"database_fresh": True}, "dependency_targets": {
+        "package-lock.json": {"npm": []},
+        "app/package-lock.json": {"npm": [{"name": "shared", "version": "1.0.0"}]},
+    }}
+
+    assert service.deterministic_fix(item, evidence, result)["verdict"] == "uncertain"
 
 
 @pytest.mark.parametrize(("inventory", "expected"), [

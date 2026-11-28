@@ -16,6 +16,7 @@ from mortis_engine.assessment_dispatch import dispatch, replay_order
 from mortis_engine.history import encode
 from mortis_engine.llm_http import _drain
 from mortis_engine.review import file_policy, source
+from mortis_engine.review.context import sanitize
 from mortis_engine.review.settings import RunLimits
 from mortis_engine.security import digest
 
@@ -81,13 +82,13 @@ def deterministic_fix(item, old, result, *, advisory_lookup=None):
             return {"verdict": "still_present", "explanation": "The original credential remains in repository source."}
     elif evidence["kind"] == "dependency":
         package = evidence["package"]
-        package_type = evidence.get("package_type") or engine.DEPENDENCY_TARGET_TYPES.get(Path(path).name)
+        package_type = evidence.get("package_type") or engine.dependency_target_type(Path(path).name)
         ecosystem = engine.dependency_ecosystem(package_type)
         dependency_targets = result.get("dependency_targets")
         if dependency_targets is None:
             # Older flat scanner adapters can establish a version only at the same target.
             row = result["targets"].get(current_path, {})
-            current_type = row.get("type") or engine.DEPENDENCY_TARGET_TYPES.get(Path(current_path).name)
+            current_type = row.get("type") or engine.dependency_target_type(Path(current_path).name)
             compatible = (row.get("class") in {None, "lang-pkgs"}
                           and (not current_type or not ecosystem
                                or engine.dependency_ecosystem(current_type) == ecosystem))
@@ -95,13 +96,20 @@ def deterministic_fix(item, old, result, *, advisory_lookup=None):
             covered = bool(packages)
         else:
             project = Path(current_path).parent
-            packages = [p for target, rows in dependency_targets.items() if Path(target).parent == project
-                        for target_type, entries in rows.items()
-                        if engine.dependency_ecosystem(target_type) == ecosystem
+            inventories = [(target, entries) for target, rows in dependency_targets.items()
+                           for target_type, entries in rows.items()
+                           if engine.dependency_ecosystem(target_type) == ecosystem]
+            packages = [p for target, entries in inventories if Path(target).parent == project
                         for p in entries if p["name"] == package]
             covered = ecosystem is not None and (current_path not in item.inventory or any(
                 engine.dependency_ecosystem(target_type) == ecosystem
                 for target_type in dependency_targets.get(current_path, {})))
+            if current_path not in item.inventory and not any(p["version"] == evidence["installed_version"] for p in packages):
+                other_versions = (p["version"] for target, entries in inventories if Path(target).parent != project
+                                  for p in entries if p["name"] == package)
+                if any(v == evidence["installed_version"] or not safe_dependency_version(v, evidence.get("fixed_version", ""))
+                       for v in other_versions):
+                    return {"verdict": "uncertain", "explanation": "The lockfile was removed and the affected package may have moved to another directory."}
         if any(p["version"] == evidence["installed_version"] for p in packages):
             return {"verdict": "still_present", "explanation": "The original affected dependency version remains present."}
         if not covered or result.get("dependency_problems"):
@@ -281,6 +289,41 @@ def scanner_hints(item, findings):
     return hints
 
 
+def scan_inputs(item, findings, session, scan_policy):
+    """Keep suppression hints and the scanner findings they describe together on resume."""
+    if scan_policy != SCAN_POLICY:
+        return {}, findings, set()
+    hints = scanner_hints(item, findings)
+    if not getattr(session, "history", None):
+        return hints, findings, set()
+
+    # A resumed task can suppress a previously reported check even if Trivy's rules changed.
+    reported = {(key, check["rule"]) for key, hint in hints.items() for check in hint.get("reported_checks", ())}
+    # Path hashes and Git/finding identities are generated values, separate from scanner text.
+    safe_hints = {key: sanitize(hint, session.credentials, item.stopped) for key, hint in hints.items()}
+    checks = []
+    fixed_fields = {"fingerprint", "source_sha", "source_hash", "kind", "severity", "sources"}
+    for row in findings:
+        if row["kind"] != "infrastructure" or (digest(row["path"]), row["rule_id"]) not in reported:
+            continue
+        fields = {key: value for key, value in row.items() if key not in fixed_fields}
+        safe = sanitize(engine.redacted_context(item, fields), session.credentials, item.stopped)
+        checks.append({**safe, **{key: row[key] for key in fixed_fields if key in row}})
+    checkpoint = {"hints": safe_hints, "findings": checks}
+    saved = session.history.pin_scan_rules(session.run_id, checkpoint)
+    # Older checkpoints contain only the path-keyed hints.
+    pinned = saved.get("hints", saved)
+    current = {row["fingerprint"] for row in findings}
+    missing = [row for row in saved.get("findings", []) if row["fingerprint"] not in current]
+    changed_paths = {row["path"] for row in missing}
+    if pinned != checkpoint["hints"]:
+        missing_checks = {key for key, hint in pinned.items() if any(
+            check not in checkpoint["hints"].get(key, {}).get("reported_checks", ())
+            for check in hint.get("reported_checks", ()))}
+        changed_paths.update(path for path in item.inventory if digest(path) in missing_checks)
+    return pinned, [*findings, *missing], changed_paths
+
+
 async def scan(repository, *, ref="HEAD", session, options=None, previous=None, scanner=None,
                progress=lambda value: None, continuous=True, scan_policy=SCAN_POLICY):
     options = ScanOptions.model_validate(options or {}).model_dump()
@@ -386,15 +429,17 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         item.secret_rules.extend(previous_rules)
         previous_ids = {old["id"]: old for old in previous_findings}
         by_fingerprint = {old.get("fingerprint"): old for old in previous_findings}
-        for finding in result["findings"]:
+        hints, scanner_rows, changed_paths = scan_inputs(item, result["findings"], session, scan_policy)
+        if changed_paths:
+            stages["trivy"]["status"] = "partial"
+            problems.extend(f"Trivy no longer reports a check used by this scan's pinned analysis for {path}."
+                            for path in sorted(changed_paths))
+        for finding in scanner_rows:
             old = by_fingerprint.get(finding["fingerprint"])
             observation = observe(finding, old)
             observed.add(observation["id"])
             findings.append(observation)
-        hints = scanner_hints(item, result["findings"]) if scan_policy == SCAN_POLICY else {}
         saved_history = getattr(session, "history", None)
-        if scan_policy == SCAN_POLICY and saved_history:
-            hints = saved_history.pin_scan_rules(session.run_id, hints)
         scanner_findings = len({finding["id"] for finding in findings})
         code_paths = [path for path, row in item.inventory.items() if row["code"]]
         proposals_by_path = {}
@@ -420,6 +465,10 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
 
         async def analyze(row):
             _, path = row
+
+            def retain(proposals, paths):
+                proposals_by_path[path] = [(proposal, paths) for proposal in proposals]
+
             track(row, True)
             try:
                 context = {"assigned_path": path, "head_sha": sha, "diff": "",
@@ -427,11 +476,15 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 if assigned_hints := hints.get(digest(path)):
                     context.update(assigned_hints)
                 value, context_paths, complete = await ask(item, session, "analysis", context, "analysis:" + path,
-                                                          inference_options)
+                                                          inference_options, retain_recovery=retain)
                 if not continuous:
                     # Recover the original field order after replaying cached JSON.
                     value = SecurityAnalysis.model_validate(value, strict=True).model_dump()
-                proposals_by_path[path] = [(proposal, context_paths) for proposal in value["findings"]]
+                proposals = value["findings"]
+                if not complete:
+                    recovered = [p for p, _ in proposals_by_path.get(path, ()) if p not in proposals]
+                    proposals = [*proposals, *recovered]
+                retain(proposals, context_paths)
                 units.append({"task": "analysis:" + path, "status": "completed" if complete else "failed"})
                 if not complete:
                     problems.append(f"Security analysis incomplete for {path}: required source remains unavailable.")

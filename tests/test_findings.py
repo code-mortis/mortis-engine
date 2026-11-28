@@ -254,8 +254,8 @@ def test_failed_sibling_preserves_same_revision_observation(repo, reobserved):
         assert findings.scan_history(history, next_run)["findings"] == [carried]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_scan_resume_uses_its_saved_history_and_policy(repo, monkeypatch, legacy):
+@pytest.mark.parametrize("plan_format", ["watermark", "v2-explicit", "v1"])
+def test_scan_resume_uses_its_saved_history_and_policy(repo, monkeypatch, plan_format):
     subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c",
                     "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "--allow-empty",
                     "-qm", "fixture"], cwd=repo, check=True)
@@ -280,19 +280,117 @@ def test_scan_resume_uses_its_saved_history_and_policy(repo, monkeypatch, legacy
     with History(repo) as history, history.db:
         run_id = next(row["id"] for row in history.list() if not row["finished"])
         plan = json.loads(history.row(run_id)["plan"])
-        assert plan["previous"] == [older, anchor]
+        assert plan["scan_history_through"] == history.scan_history_cutoff()
+        assert "previous" not in plan and "assessment_runs" not in plan
         assert plan["scan_policy"] == "security-scan/v2"
-        if legacy:
-            plan.pop("scan_policy")
-            plan["previous"] = [anchor]
+        if plan_format != "watermark":
+            plan.pop("scan_history_through")
+            plan["previous"] = [older, anchor]
+            plan["assessment_runs"] = []
+            if plan_format == "v1":
+                plan.pop("scan_policy")
+                plan["previous"] = [anchor]
             history.db.execute("UPDATE runs SET plan=? WHERE id=?", (encode(plan), run_id))
 
     save(repo, kind="scan", scope=scope, finding="finished-later", state="open")
     result = operations.run(repo, resume=run_id, **options)
     assert calls == [("security-scan/v2", ["carried", "current"]),
-                     (None, ["current"]) if legacy else ("security-scan/v2", ["carried", "current"])]
+                     (None, ["current"]) if plan_format == "v1" else ("security-scan/v2", ["carried", "current"])]
     assert result["run_id"] == run_id
     assert result["grade"] == "D"
+
+
+def test_scan_history_merges_overlapping_retry_at_its_parent(repo):
+    scope = "main"
+    older_finding = {"id": "issue", "source_sha": "a" * 40, "outcome": "present"}
+    newer_finding = {**older_finding, "source_sha": "b" * 40}
+    with History(repo) as history:
+        plan = {"scan_history_through": history.scan_history_cutoff()}
+        older = history.begin("scan", scope, plan)
+        newer = history.begin("scan", scope, plan)
+        history.finish(older, {"findings": [older_finding]})
+        history.finish(newer, {"findings": []})
+        pinned_cutoff = history.scan_history_cutoff()
+        retry = history.begin("assessment", scope, {})
+        history.finish(retry, {"parent_run_id": newer, "finding": newer_finding})
+
+        assert findings.scan_history(history, scope=scope, cutoff=pinned_cutoff)["findings"] == [older_finding]
+        assert findings.scan_history(history, scope=scope)["findings"] == [newer_finding]
+        explicit = findings.scan_history(history, newer, previous_runs=[older, newer], assessment_runs=[retry])
+        assert explicit["findings"] == [older_finding]
+
+    current = findings.list_findings(repo, run_id=older)["findings"][0]
+    assert current["source_sha"] == newer_finding["source_sha"]
+
+
+@pytest.mark.parametrize("directly_observed", [False, True])
+def test_scan_history_retry_replaces_a_carry_forward_but_preserves_direct_evidence(repo, directly_observed):
+    scope = "main"
+    old = {"id": "issue", "source_sha": "a" * 40, "outcome": "present", "version": 1}
+    direct = {**old, "source_sha": "b" * 40, "version": 2}
+    retried = {**direct, "source_sha": "c" * 40}
+    with History(repo) as history:
+        initial = history.begin("scan", scope, {"scan_history_through": history.scan_history_cutoff()})
+        history.finish(initial, {"findings": [old]})
+        parent = history.begin("scan", scope, {"scan_history_through": history.scan_history_cutoff()})
+        observation = direct if directly_observed else {**old, "outcome": "not_observed"}
+        history.finish(parent, {"findings": [observation]})
+        older_cutoff = history.scan_history_cutoff()
+        later = history.begin("scan", scope, {"scan_history_through": older_cutoff})
+        retry = history.begin("assessment", scope, {})
+        history.finish(retry, {"parent_run_id": parent, "finding": retried})
+        history.finish(later, {"status": "failed", "findings": [{**observation, "outcome": "not_observed"}]})
+        result = findings.scan_history(history, scope=scope)["findings"]
+        assert result == ([{**direct, "outcome": "not_observed"}] if directly_observed else [retried])
+
+
+def test_scan_history_uses_sequential_report_without_replaying_projections(repo, monkeypatch):
+    scope = "main"
+    with History(repo) as history:
+        initial = history.begin("scan", scope, {"scan_history_through": history.scan_history_cutoff()})
+        history.finish(initial, {"findings": [{"id": "z"}, {"id": "a"}]})
+        checkpoint = history.scan_history_cutoff()
+        latest = history.begin("scan", scope, {"scan_history_through": checkpoint})
+        history.finish(latest, {"findings": [{"id": "z"}, {"id": "a"}, {"id": "b"}]})
+
+        def unexpected(*args):
+            pytest.fail("Sequential scan should read only the latest projected report.")
+
+        monkeypatch.setattr(findings, "_reconcile_scan_observations", unexpected)
+        monkeypatch.setattr(history, "report", unexpected)
+        assert [finding["id"] for finding in findings.scan_history(history, scope=scope)["findings"]] == ["a", "b", "z"]
+
+
+def test_scan_completion_upgrade_preserves_redaction_and_late_completion(repo):
+    first_rule = {"kind": "secret", "rule_id": "scanner-rule", "match_bytes": 12, "identity": "a" * 64}
+    second_rule = {**first_rule, "identity": "b" * 64}
+    third_rule = {**first_rule, "identity": "c" * 64}
+    report = {"schema_version": "mortis.security/v1", "findings": [{"id": "secret", "evidence": first_rule}]}
+    second = {**report, "findings": [{"id": "secret", "evidence": second_rule}]}
+    with History(repo) as history:
+        prior = history.begin("scan", "main", {})
+        history.finish(prior, report)
+        another = history.begin("scan", "third-scope", {})
+        history.finish(another, second)
+        running = history.begin("scan", "other-scope", {})
+        database = history.root / "history.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER index_scan_completion")
+        db.execute("DROP TABLE scan_completions")
+        db.execute("PRAGMA user_version=0")
+    with History(repo) as history:
+        cutoff = history.scan_history_cutoff()
+        assert history.report(prior) == report
+        assert findings.scan_history(history, scope="third-scope", cutoff=cutoff) == second
+        assert [rule["identity"] for rule in history.scan_secret_rules()] == [first_rule["identity"], second_rule["identity"]]
+        late = {**report, "findings": [{"id": "secret", "evidence": third_rule}]}
+        # An older process can finish without updating the projection itself.
+        with history.db:
+            history.db.execute("UPDATE runs SET report=? WHERE id=?", (encode(late), running))
+        assert findings.scan_history(history, scope="other-scope", cutoff=cutoff) is None
+        assert [rule["identity"] for rule in history.scan_secret_rules()] == [
+            first_rule["identity"], second_rule["identity"], third_rule["identity"]]
+        assert findings.scan_history(history, scope="other-scope") == late
 
 
 @pytest.mark.parametrize("identity", [{}, {"id": None}, {"id": ""}])

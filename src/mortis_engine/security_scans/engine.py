@@ -266,6 +266,16 @@ class Snapshot:
             raise ValueError("Current source exists but was not admitted to the security snapshot; deletion is unproven.")
         return None
 
+    def historical_source(self, path, sha):
+        """Return None only when the path is absent from the pinned revision."""
+        relative_path(path)
+        try:
+            return self.source(path, sha)
+        except ValueError:
+            if git_source.git(self.git, self.env, "ls-tree", "-z", sha, "--", path, stopped=self.stopped):
+                raise
+            return None
+
     def renamed(self, original, path):
         if original in self.renames:
             return self.renames[original].get(path, path)
@@ -337,6 +347,12 @@ def dependency_ecosystem(package_type):
     return DEPENDENCY_ECOSYSTEMS.get(package_type, package_type)
 
 
+def dependency_target_type(filename):
+    if re.fullmatch(r"pylock(?:\.[^.]+)?\.toml", filename):
+        return "pylock"
+    return DEPENDENCY_TARGET_TYPES.get(filename)
+
+
 def empty_npm_inventory(item, path, unavailable):
     file = PurePosixPath(path)
     manifest_path = str(file.with_name("package.json"))
@@ -396,14 +412,14 @@ def dependency_coverage(inventory, dependency_targets):
     scanned_ecosystems = set()
     for path, rows in dependency_targets.items():
         file = PurePosixPath(path)
-        package_type = DEPENDENCY_TARGET_TYPES.get(file.name)
+        package_type = dependency_target_type(file.name)
         if package_type in rows:
             scanned_ecosystems.add((file.parent, dependency_ecosystem(package_type)))
 
     problems = []
     for path in inventory:
         file = PurePosixPath(path)
-        if package_type := DEPENDENCY_TARGET_TYPES.get(file.name):
+        if package_type := dependency_target_type(file.name):
             if package_type not in dependency_targets.get(path, {}):
                 problems.append(f"Dependency target was not successfully analyzed: {path}")
         if ecosystem := MANIFEST_ECOSYSTEMS.get(file.name):

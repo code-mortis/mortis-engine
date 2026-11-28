@@ -8,7 +8,7 @@ import sqlite3
 import stat
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -93,6 +93,21 @@ class History:
             CREATE TABLE IF NOT EXISTS scan_rules (
                 run TEXT PRIMARY KEY, input TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS scan_completions (
+                sequence INTEGER PRIMARY KEY, run TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+                scope TEXT NOT NULL, started REAL NOT NULL, parent TEXT, evidence TEXT,
+                redaction TEXT
+            );
+            CREATE INDEX IF NOT EXISTS scan_completions_scope ON scan_completions(scope, sequence);
+            CREATE INDEX IF NOT EXISTS scan_completions_anchor ON scan_completions(scope, kind, started, run);
+            CREATE INDEX IF NOT EXISTS scan_completions_unindexed ON scan_completions(sequence) WHERE evidence IS NULL;
+            CREATE INDEX IF NOT EXISTS scan_completions_redaction ON scan_completions(started, run) WHERE redaction IS NOT NULL;
+            CREATE TRIGGER IF NOT EXISTS index_scan_completion AFTER UPDATE OF report ON runs
+            WHEN NEW.kind IN ('scan', 'assessment') AND OLD.report IS NULL AND NEW.report IS NOT NULL
+            BEGIN
+                INSERT INTO scan_completions(run, kind, scope, started)
+                VALUES (NEW.id, NEW.kind, NEW.scope, NEW.started);
+            END;
             CREATE TABLE IF NOT EXISTS triage_events (
                 kind TEXT NOT NULL, scope TEXT NOT NULL, finding TEXT NOT NULL,
                 version INTEGER NOT NULL, run TEXT NOT NULL, previous TEXT NOT NULL,
@@ -106,6 +121,15 @@ class History:
             );
             COMMIT;
         """)
+        if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            with self.db:
+                self.db.execute("""
+                    INSERT OR IGNORE INTO scan_completions(run, kind, scope, started)
+                    SELECT id, kind, scope, started FROM runs
+                    WHERE kind IN ('scan', 'assessment') AND report IS NOT NULL
+                    ORDER BY started, id
+                """)
+                self.db.execute("PRAGMA user_version=1")
 
     def __enter__(self):
         return self
@@ -169,6 +193,60 @@ class History:
                                      (encode(report), run_id))
             if cursor.rowcount != 1:
                 raise ValueError("The saved run already has a final report.")
+            row = self.db.execute("SELECT * FROM scan_completions WHERE run=?", (run_id,)).fetchone()
+            if row is not None:
+                self._index_scan_completion(row, report)
+
+    def _index_scan_completion(self, row, report):
+        parent, redaction = None, None
+        if row["kind"] == "scan":
+            from .security_scans.service import secret_rules
+
+            evidence = {key: report[key] for key in ("schema_version", "repository", "status", "findings", "verifications")
+                        if key in report}
+            try:
+                redaction = secret_rules(report)
+            except ValueError as exc:
+                # Keep reading an invalid saved report fail-closed, without altering it.
+                redaction = str(exc)
+        else:
+            evidence = {}
+            if report.get("finding") and report.get("parent_run_id"):
+                match = self.db.execute("SELECT kind, scope FROM runs WHERE id=?", (report["parent_run_id"],)).fetchone()
+                if match and (match["kind"], match["scope"]) == ("scan", row["scope"]):
+                    parent = report["parent_run_id"]
+                    evidence = report["finding"]
+        self.db.execute("UPDATE scan_completions SET parent=?, evidence=?, redaction=? WHERE run=?",
+                        (parent, encode(evidence), encode(redaction) if redaction else None, row["run"]))
+
+    def _index_previous_scan_completions(self, cutoff):
+        if self.db.execute("SELECT 1 FROM scan_completions WHERE evidence IS NULL AND sequence<=? LIMIT 1",
+                           (cutoff,)).fetchone() is None:
+            return
+        transaction = nullcontext() if self.db.in_transaction else self.db
+        with transaction:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            rows = self.db.execute("""
+                SELECT run, kind, scope FROM scan_completions
+                WHERE evidence IS NULL AND sequence<=? ORDER BY sequence
+            """, (cutoff,)).fetchall()
+            for row in rows:
+                self._index_scan_completion(row, self.report(row["run"]))
+
+    def scan_history_cutoff(self):
+        cutoff = self.db.execute("SELECT COALESCE(MAX(sequence), 0) FROM scan_completions").fetchone()[0]
+        self._index_previous_scan_completions(cutoff)
+        return cutoff
+
+    def scan_secret_rules(self):
+        for row in self.db.execute("""
+            SELECT redaction FROM scan_completions WHERE redaction IS NOT NULL AND sequence<=? ORDER BY started, run
+        """, (self.scan_history_cutoff(),)):
+            rules = json.loads(row[0])
+            if isinstance(rules, str):
+                raise ValueError(rules)
+            yield from rules
 
     def review_graph(self, run_id):
         row = self.db.execute("SELECT input FROM review_graphs WHERE run=?", (run_id,)).fetchone()
@@ -181,7 +259,7 @@ class History:
                             (run_id, json.dumps([graphs, status], ensure_ascii=False, allow_nan=False)))
 
     def pin_scan_rules(self, run_id, rules):
-        """Return the scanner hints first saved for each path hash in this run."""
+        """Return the first saved scanner suppression hints and associated observations."""
         self.row(run_id, "scan")
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO scan_rules VALUES (?, ?)", (run_id, encode(rules)))

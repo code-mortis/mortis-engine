@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from mortis_engine import gateway
+from mortis_engine.history import History
+from mortis_engine.llm_http import InferenceError
 from mortis_engine.review import source
 from mortis_engine.schemas import Response, Usage
 from mortis_engine.security_scans import engine, scanner, service
@@ -69,6 +71,86 @@ def test_scanner_hints_describe_only_normalized_checks_in_the_assigned_file():
             {"rule": "C-1", "title": "Check [redacted] setting", "start_line": 2, "end_line": 2}]},
         service.digest("two"): {"scanner_rules": ["C-1"]},
     }
+
+
+@pytest.mark.parametrize("old_checkpoint", [False, True])
+def test_resumed_scan_reports_a_check_missing_from_the_new_trivy_run(repository, old_checkpoint):
+    path = "project21/Dockerfile"
+    commit(repository, {path: "FROM scratch\n"})
+    check = {"ID": "CFG-1", "Title": "Missing configuration", "Severity": "HIGH",
+             "Description": "Protect the abc setting.", "CauseMetadata": {"StartLine": 1, "EndLine": 1}}
+    session = EmptySession()
+    session.credentials = {"api_key": "abc"}
+    assert "abc" in service.digest(path)
+    with History(repository) as history:
+        session.history = history
+        session.run_id = history.begin("scan", "main", {})
+
+        async def first_scanner(item, *_):
+            result = engine.normalize_trivy(item, {"Results": [{"Target": path, "Type": "dockerfile",
+                "Class": "config", "Misconfigurations": [check]}]})
+            if old_checkpoint:
+                history.pin_scan_rules(session.run_id, service.scanner_hints(item, result["findings"]))
+            return result
+
+        def interrupt(progress):
+            if progress["phase"] == "analysis":
+                raise InterruptedError
+
+        with pytest.raises(InterruptedError):
+            asyncio.run(service.scan(repository, session=session, scanner=first_scanner, progress=interrupt))
+        report = asyncio.run(service.scan(repository, session=session, scanner=scan_result))
+
+    assert report["status"] == "partial" and report["grade"] is None
+    assert report["stages"]["trivy"]["status"] == "partial"
+    assert any(f"pinned analysis for {path}" in message for message in report["problems"])
+    assert [row["rule_id"] for row in report["findings"]] == ([] if old_checkpoint else ["CFG-1"])
+    if not old_checkpoint:
+        assert "abc" not in report["findings"][0]["explanation"]
+    docker_inputs = next(call["context"] for _, _, call in session.calls
+                         if call["context"]["assigned_path"] == path)
+    assert docker_inputs["reported_checks"][0]["rule"] == "CFG-1"
+
+
+@pytest.mark.parametrize("unreadable_support", [False, True])
+def test_scan_assesses_recovered_finding_when_followup_is_incomplete(repository, monkeypatch, unreadable_support):
+    if unreadable_support:
+        commit(repository, {"support.md": "Supporting source\n"})
+        read_source = engine.Snapshot.source
+
+        def read(item, path, sha=None):
+            if path == "support.md":
+                raise ValueError("Fixture source is unavailable")
+            return read_source(item, path, sha)
+
+        monkeypatch.setattr(engine.Snapshot, "source", read)
+
+    class LimitedSession(EmptySession):
+        async def ask(self, stage, key, *, context, validate, **kwargs):
+            if stage == "security_analysis" and context["assigned_path"] != "a.py":
+                return validate({"findings": [], "required_paths": []})
+            ref = next(ref for ref, row in context["citation_sources"].items() if row["path"] == "a.py")
+            citation = {"source_id": ref, "start_line": 1, "end_line": 1}
+            if stage == "security_assessment":
+                return validate({"verdict": "confirmed", "finding_id": None, "explanation": "Confirmed condition",
+                                 "evidence": [citation], "required_paths": []})
+            if context.get("output_limit_recovery"):
+                proposal = {"title": "Recovered finding", "category": "validation", "severity": "high",
+                            "trigger": "Unchecked input", "impact": "Invalid result", "remediation": "Check input",
+                            "verification": "Check caller", "evidence": [citation]}
+                return validate({"findings": [proposal], "required_paths": ["support.md" if unreadable_support else "guard.py"]})
+            if unreadable_support and context.get("validation_feedback"):
+                return validate({"findings": [], "required_paths": []})
+            raise InferenceError("output_limit", "Provider output limit reached", consumption_unknown=False,
+                                 usage=Usage(total_tokens=20))
+
+    report = asyncio.run(service.scan(repository, session=LimitedSession(), scanner=scan_result))
+    assert report["status"] == "partial" and report["grade"] is None
+    assert report["stages"]["analysis"]["completed"] == 1
+    assert report["candidates"][0]["result"]["verdict"] == "confirmed"
+    assert [finding["title"] for finding in report["findings"]] == ["Recovered finding"]
+    error = "required source remains unavailable" if unreadable_support else "output limit reached"
+    assert any(error in message for message in report["problems"])
 
 
 @pytest.mark.parametrize("path", ["C:/folder/source.py", "D:source.py", "C:\\source.py"])

@@ -72,18 +72,21 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
             if saved:
                 if saved["connection"] != identity:
                     raise ValueError("The selected connection changed since this run began.")
-                previous, run_id = saved["previous"], resume
+                run_id, scope = resume, row["scope"]
+                previous = saved.get("previous", [])
                 decisions = saved.get("triage_versions", {})
                 assessment_runs = saved.get("assessment_runs", [])
+                scan_cutoff = saved.get("scan_history_through")
             else:
                 scope = scope_ref(repo, env, ref) if kind != "summary" else finding_run
-                previous = history.previous_ids("scan", scope) if kind == "scan" else []
+                scan_cutoff = history.scan_history_cutoff() if kind == "scan" else None
                 decisions = snapshot(history, "scan", scope) if kind == "scan" else {}
-                assessment_runs = history.previous_ids("assessment")
-                run_id = history.begin(kind, scope, {"ref": ref, "sha": sha, "connection": identity, "previous": previous,
+                run_id = history.begin(kind, scope, {"ref": ref, "sha": sha, "connection": identity,
                     "profile": profile, "finding_run": finding_run, "effort": effort, "rotations": list(rotations),
-                    "concurrency": concurrency, "overrides": overrides, "triage_versions": decisions, "assessment_runs": assessment_runs,
-                    **({"assessment_dispatch": ASSESSMENT_DISPATCH_POLICY, "scan_policy": scan_policy} if kind == "scan" else {}),
+                    "concurrency": concurrency, "overrides": overrides, "triage_versions": decisions,
+                    **({"assessment_dispatch": ASSESSMENT_DISPATCH_POLICY, "scan_policy": scan_policy,
+                        "scan_history_through": scan_cutoff} if kind == "scan" else
+                       {"previous": [], "assessment_runs": history.previous_ids("assessment")}),
                     **({"evidence_policy": options["_evidence_policy"], "source_line_policy": source_lines.POLICY}
                        if kind == "verify" else {})})
             with history.claim(run_id):
@@ -100,7 +103,9 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                         if kind == "scan":
                             scan_options = {k: v for k, v in options.items() if k in security.ScanOptions.model_fields}
                             prior = None
-                            if previous:
+                            if scan_cutoff is not None:
+                                prior = scan_history(history, scope=scope, cutoff=scan_cutoff, triage_snapshot=decisions)
+                            elif saved and previous:
                                 legacy = scan_policy is None
                                 anchor = previous[0] if legacy else previous[-1]
                                 prior = scan_history(history, anchor, triage_snapshot=decisions,
