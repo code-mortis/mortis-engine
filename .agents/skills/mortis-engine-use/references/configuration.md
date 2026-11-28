@@ -130,6 +130,10 @@ the model's capacity to fit multiple requests or when the provider rejects the
 derived cap or cannot report its capacity. Resume restores saved limits
 and rejects new ones.
 
+If a new scan task reaches its output limit and token usage is known, Mortis can
+request one shorter response. Both requests use the same stage budget and output
+cap. Unknown usage keeps its reservation and blocks this recovery.
+
 `--second-pass` is an optional review experiment, disabled by default. Do not
 enable it or increase limits as an implicit recovery step.
 

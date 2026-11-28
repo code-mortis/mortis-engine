@@ -360,6 +360,10 @@ Resumed reviews and scans keep their saved concurrency override and assessment d
 policy. Runs created before continuous assessment resume in batches. Omit
 `--concurrency` when using `--resume`. You can enable `--progress` when resuming.
 
+A resumed security scan uses the history and analysis policy saved when it started.
+New scans can use findings confirmed by assessment retries that finished before the
+scan began. A retry that finishes later is available to a subsequent scan.
+
 ### Retry a failed assessment
 
 ```sh
@@ -422,7 +426,7 @@ mortis scan --concurrency 8 --effort high --progress
 
 The scan requires Trivy 0.76.2 on PATH. Trivy refreshes its advisory database, then checks dependencies, configuration and secrets against an isolated local snapshot. Semantic analysis, candidate assessment and verification use the selected AI profile. Repository source is excluded from the Trivy update request. For a supported npm CVE without an established fixed version, verification can look up the CVE ID in GitHub's public advisory database. A partial scan keeps its coverage and findings and reports an unavailable grade.
 
-Each manifest needs dependency inventory for its own ecosystem. Python projects can use PEP 751 lockfiles, including named files such as `pylock.ci.toml`. The report lists manifests with missing coverage. If a requested source file remains unavailable, the scan withholds its grade and keeps affected findings open. New scans carry forward observations from completed scans of the same scope, including overlapping runs.
+Each supported manifest needs dependency inventory for its own directory and ecosystem. Python projects can use PEP 751 lockfiles, including named files such as `pylock.ci.toml`. If Trivy omits the package list for an empty npm project, Mortis can verify the matching `package.json` and root-only `package-lock.json` (lockfile version 2 or 3). The report lists manifests with missing coverage in `problems`. If a requested source file remains unavailable, the scan withholds its grade and keeps affected findings open. New scans carry forward observations from completed scans of the same scope, including overlapping runs.
 
 Semantic analysis starts with the assigned file and can request supporting files. If the provider exhausts its output limit and reports its token usage, Mortis can make one shorter recovery request for that task within the same limits. Both requests count toward the budget. If a later source request fails, validated recovery findings still go to assessment and the scan reports incomplete coverage. If Trivy drops a check that earlier analysis used in the same run, the resumed scan reports the discrepancy and withholds its grade.
 

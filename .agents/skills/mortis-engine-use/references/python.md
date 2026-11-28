@@ -97,6 +97,12 @@ result = operations.run(
 )
 ```
 
+For `kind="scan"`, read `result["problems"]` for missing dependency inventory or
+supporting source. `result["coverage"]["completed_files"]` counts completed semantic
+file analyses. A partial `mortis.security/v1` result has `grade=None` and can still
+contain findings. Resuming with `resume=RUN_ID` uses the scan's saved history and
+analysis policy.
+
 Additional exports in `mortis_engine.operations`:
 
 | Function | Required keyword arguments |

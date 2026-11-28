@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.9 - 2026-11-28
+
+- Security scans check dependency coverage for each supported manifest against inventory from the same directory and ecosystem. They recognize PEP 751 Python lockfiles and can verify an empty npm project from its manifest and lockfile. A dependency fix stays uncertain when the affected package may have moved.
+- New scans start semantic analysis with the assigned file and relevant Trivy checks. If a response reaches its output limit and token usage is known, Mortis can request a shorter response once per task within the same budget. Validated findings still go to assessment if a later source request fails.
+- New scans retain evidence from overlapping scans and confirmed assessment retries in the same scope. Resume uses the history and analysis policy saved when the scan started. A missing source file or a Trivy check lost on resume can leave the scan partial, with its findings available and its grade withheld.
+- Reviews and security scans redact GitHub App installation tokens from sanitized text, including diffs and serialized findings, even when the token is absent from the selected connection.
+
 ## 0.1.8 - 2026-11-27
 
 - Working-tree reviews handle unstaged file-to-directory and directory-to-file replacements and honor Git's `text=auto` line-ending rules. Staged reviews omit files marked only with `git add -N` and include genuinely staged empty files.

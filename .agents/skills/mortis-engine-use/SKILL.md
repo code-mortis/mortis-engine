@@ -117,6 +117,9 @@ Check `schema_version`, `run_id`, `status`, pinned revisions, findings, coverage
 errors and usage. Review JSON uses `mortis.review/v1`; scan JSON uses
 `mortis.security/v1`; preview JSON uses `mortis.review-preview/v1`. Review errors
 include `errors` and `stage_errors`; scans expose `problems` and stage details.
+For scans, read `problems` for supported manifests that lack dependency inventory
+in their directory and ecosystem. A missing source or a Trivy check lost on
+resume can leave the report partial. Report validated findings with that gap.
 For branch review reuse, read `comparison` for the strategy and previous run ID.
 `coverage.completed` counts new analysis and `coverage.reused` records prior
 coverage. An unchanged skip links to the earlier report without new findings.
@@ -182,7 +185,9 @@ mortis assess --repo /path/to/repo --resume RETRY_RUN_ID --format json --progres
 ```
 
 Resume retains pinned inputs, connection, overrides and the original assessment
-policy. Older reviews and scans resume with batched assessment. Omit new scope,
+policy. A scan also keeps its original analysis policy and history. A scan resumed
+after an upgrade uses the observations and assessment retries available to its
+saved plan. Runs created before continuous assessment resume in batches. Omit new scope,
 effort, concurrency, graph, limit and branch comparison flags. Inspect unfinished runs before deciding to
 resume. Retry an assessment only when its listing says it is eligible; it uses
 the original evidence and saves a separate `mortis.assessment/v1` result without
