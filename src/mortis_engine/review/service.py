@@ -40,12 +40,7 @@ def effective_connection(connection, options):
 
 
 def credentials_for_history(history, get_credentials):
-    from mortis_engine.security_scans.service import secret_rules
-
-    rules = {}
-    for run_id in history.previous_ids("scan"):
-        for rule in secret_rules(history.report(run_id)):
-            rules[rule["identity"]] = rule
+    rules = {rule["identity"]: rule for rule in history.scan_secret_rules()}
     credentials = get_credentials()
     return {**credentials, "redaction_rules": list(rules.values())} if rules else credentials
 
