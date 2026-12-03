@@ -4,7 +4,7 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
-VERSION = 2
+VERSION = 3
 EXCLUDED_DIRS = {
     ".git", ".agents", ".claude", ".codex", ".cursor", ".aws", ".ssh", ".azure", ".kube",
     "node_modules", "vendor", "dist", "build", "target", ".venv", "venv", "__pycache__", "coverage", "generated",
@@ -17,6 +17,11 @@ EXTENSIONS = (
     "wasm node so dylib dll exe o obj a lib class jar pyc pyo pem key p12 pfx lock"
 ).split()
 KEY_SUFFIXES = {"pem", "key", "p12", "pfx"}
+# Backup, editor, template and text-export suffixes that can follow a key extension, e.g. server.key.bak.
+COPY_SUFFIXES = {"bak", "backup", "old", "orig", "save", "sav", "tmp", "temp", "swp", "swo", "copy",
+                 "in", "txt", "dist", "example", "sample", "template", "tpl"}
+# Matched per directory name in excluded(), because fnmatch "*" also matches "/".
+REVIEW_TOOL_DIR = ".*review"
 NAMES = {
     "agents.md", "claude.md", "gemini.md", ".mcp.json", "copilot-instructions.md",
     "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "yarn.lock",
@@ -26,10 +31,11 @@ NAMES = {
 MANDATORY = sorted({
     *(f"**/*.{ext}" for ext in EXTENSIONS), *(f"**/{name}" for name in NAMES),
     *(f"**/{name}/**" for name in EXCLUDED_DIRS),
-    "**/.*review/**", "**/*.map", "**/*.min.js", "**/*.min.css", "**/.env*", "**/.env*/**",
+    f"**/{REVIEW_TOOL_DIR}/**", "**/*.map", "**/*.min.js", "**/*.min.css", "**/.env*", "**/.env*/**",
     *(pattern for word in ("secret", "credential", "password", "privatekey", "private-key", "private_key")
       for pattern in (f"**/*{word}*", f"**/*{word}*/**")),
 })
+PATH_PATTERNS = [pattern for pattern in MANDATORY if pattern != f"**/{REVIEW_TOOL_DIR}/**"]
 # Review text scope is independent of the structural parser's capabilities.
 TEXT_CONTEXT = [f"**/*.{ext}" for ext in "md markdown mdx rst txt adoc json yaml yml toml sql html css astro".split()]
 
@@ -58,12 +64,21 @@ def template_source_path(path):
     return path
 
 
+def key_file(name):
+    """Key extension as the last suffix, or followed only by copy, numbered or "~" suffixes."""
+    suffixes = [part for part in name.lower().rstrip("~#").split(".")[1:] if part]
+    while suffixes and (suffixes[-1] in COPY_SUFFIXES or suffixes[-1].isdigit()):
+        suffixes.pop()
+    return bool(suffixes) and suffixes[-1] in KEY_SUFFIXES
+
+
 def excluded(path, rules=None):
     parts = PurePosixPath(path).parts
     if (not parts or path.startswith("/") or PurePosixPath(path).as_posix() != path or "\\" in path
         or ".." in parts or any(ord(c) < 32 or ord(c) == 127 for c in path)):
         return True
-    return (not KEY_SUFFIXES.isdisjoint(parts[-1].lower().split(".")[1:])
+    return (key_file(parts[-1])
+            or any(fnmatchcase(part.lower(), REVIEW_TOOL_DIR) for part in parts[:-1])
             or any(matches(value.lower(), pattern) for value in (path, template_source_path(path))
-                for pattern in MANDATORY)
+                for pattern in PATH_PATTERNS)
             or any(matches(path, pattern) for pattern in (rules or {}).get("exclusions", [])))
