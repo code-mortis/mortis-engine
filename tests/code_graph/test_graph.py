@@ -1,5 +1,8 @@
 import base64
+import json
+import subprocess
 import sys
+import tomllib
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,12 +10,12 @@ from types import SimpleNamespace
 import pytest
 from review.git_helpers import commit, git
 
-from mortis_engine import code_graph
-from mortis_engine.code_graph import build, transport
+from mortis_engine.code_graph import build, enrichment, transport
 from mortis_engine.code_graph.contracts import (
     APP_EXTRACTOR_VERSION,
     EXTRACTOR_VERSION,
     LEGACY_EXTRACTOR_VERSION,
+    OLDER_EXTRACTOR_VERSION,
     PREVIOUS_EXTRACTOR_VERSION,
     CodeGraphRequest,
     CodeGraphResult,
@@ -102,6 +105,7 @@ def test_validator_rejects_facts_without_validated_source(status, fact):
 @pytest.mark.parametrize(("configuration", "version"), [
     (True, EXTRACTOR_VERSION),
     ({"image": transport.PREVIOUS_IMAGE}, PREVIOUS_EXTRACTOR_VERSION),
+    ({"image": transport.OLDER_IMAGE}, OLDER_EXTRACTOR_VERSION),
     ({"image": transport.LEGACY_IMAGE}, LEGACY_EXTRACTOR_VERSION),
     ({"image": transport.APP_IMAGE}, APP_EXTRACTOR_VERSION),
 ])
@@ -128,7 +132,7 @@ def test_enrichment_uses_same_revision_bounded_one_hop_imports(tmp_path, monkeyp
         options["_graph"] = configuration
         plan = planning.plan_review(value.repo, value.env, value.base_sha, value.head_sha,
                                     value.merge_base, options, lambda: False)
-        graph, diagnostics = code_graph.enrich(value.repo, value.env, plan, options, {})
+        graph, diagnostics = enrichment.enrich(value.repo, value.env, plan, options, {})
         assert graph["app.js"]["sources"][0]["path"] == "dep.js"
         assert graph["app.js"]["commit_sha"] == value.head_sha
         assert graph["dep.js"]["sources"][0]["path"] == "app.js"
@@ -149,7 +153,7 @@ def test_enrichment_keeps_mandatory_exclusions_and_credentials_out_of_parser(tmp
         options["_graph"] = True
         plan = planning.plan_review(value.repo, value.env, value.base_sha, value.head_sha,
                                     value.merge_base, options, lambda: False)
-        graph, diagnostics = code_graph.enrich(value.repo, value.env, plan, options,
+        graph, diagnostics = enrichment.enrich(value.repo, value.env, plan, options,
                                                {"api_key": "super-sensitive-value"})
         assert graph == {}
         assert diagnostics["status"] == "ready"
@@ -166,7 +170,7 @@ def test_optional_failure_has_explicit_omission(tmp_path, monkeypatch):
         options = settings.load(value.repo, value.env, value.settings_sha)
         options["_graph"] = True
         plan = planning.plan_review(value.repo, value.env, value.base_sha, value.head_sha, value.merge_base, options, lambda: False)
-        graph, diagnostics = code_graph.enrich(value.repo, value.env, plan, options, {})
+        graph, diagnostics = enrichment.enrich(value.repo, value.env, plan, options, {})
         assert graph == {}
         assert diagnostics == {"status": "unavailable", "reason": "offline parser unavailable"}
 
@@ -323,9 +327,70 @@ def test_graph_excludes_renamed_secret_before_parser_and_related_context(tmp_pat
         options["_graph"] = True
         plan = planning.plan_review(value.repo, value.env, value.base_sha, value.head_sha, value.merge_base, options, lambda: False)
         assert all(item.path != "public.py" for item in plan.selected)
-        graph, diagnostics = code_graph.enrich(value.repo, value.env, plan, options, {})
+        graph, diagnostics = enrichment.enrich(value.repo, value.env, plan, options, {})
         hidden = next(item for item in captured[0].files if item.path == "public.py")
         assert hidden.exclusion == "excluded"
         assert hidden.content_base64 is None
         assert diagnostics["status"] == "ready"
         assert all(item["path"] != "public.py" for value in graph.values() for item in value["sources"])
+
+
+def test_extractor_imports_no_review_or_transport_modules():
+    # The Code Mortis parser sandbox imports the extractor before its address-space limit and seccomp filter.
+    program = ("import json, sys, types; sys.modules['tree_sitter'] = types.SimpleNamespace(Language=None, Parser=None); "
+               "import mortis_engine.code_graph.extract, mortis_engine.code_graph.validation; "
+               "print(json.dumps(sorted(m for m in sys.modules if m.startswith('mortis_engine'))))")
+    output = subprocess.run([sys.executable, "-I", "-c", program], check=True, capture_output=True, text=True).stdout
+    assert json.loads(output) == [
+        "mortis_engine", "mortis_engine.code_graph", "mortis_engine.code_graph.contracts",
+        "mortis_engine.code_graph.extract", "mortis_engine.code_graph.syntax", "mortis_engine.code_graph.validation",
+        "mortis_engine.review", "mortis_engine.review.file_policy"]
+
+
+def test_graph_extra_matches_parser_image_requirements():
+    root = Path(transport.__file__).parents[3]
+    extra = tomllib.loads((root / "pyproject.toml").read_text())["project"]["optional-dependencies"]["graph"]
+    image = Path(transport.__file__).with_name("requirements.txt").read_text().split()
+    assert sorted(extra) == sorted(line for line in image if line.startswith("tree-sitter"))
+
+
+@pytest.mark.parametrize(("version", "target"), [
+    (EXTRACTOR_VERSION, "pkg/dep.py"), (PREVIOUS_EXTRACTOR_VERSION, None), (APP_EXTRACTOR_VERSION, None)])
+def test_absolute_python_import_resolution_is_limited_to_current_extractor(version, target):
+    body, dependency = b"import pkg.dep\n", b""
+    request = request_fixture(extra_files=(("main.py", body), ("pkg/__init__.py", b""), ("pkg/dep.py", dependency)))
+    request = request.model_copy(update={"extractor_version": version})
+    result = parsed(request).model_dump()
+    result["imports"].append({"file_path": "main.py", "start_byte": 7, "end_byte": 14, "start_line": 1,
+                              "end_line": 1, "specifier": "pkg.dep", "target_path": target,
+                              "provenance": "absolute_path" if target else "unresolved"})
+    assert validate_result(request, CodeGraphResult.model_validate(result))
+    # A parser cannot claim the other resolution for this extractor version.
+    result["imports"][-1].update(target_path=None if target else "pkg/dep.py",
+                                 provenance="unresolved" if target else "absolute_path")
+    with pytest.raises(ValueError, match="unvalidated import target"):
+        validate_result(request, CodeGraphResult.model_validate(result))
+
+
+def test_enrichment_ignores_absolute_python_imports(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-qb", "main")
+    commit(tmp_path, {"main.py": "import pkg.dep\n", "pkg/__init__.py": "", "pkg/dep.py": "VALUE = 1\n"})
+
+    def extract(request, **kwargs):
+        result = parsed(request).model_dump()
+        result["imports"].append({"file_path": "main.py", "start_byte": 7, "end_byte": 14, "start_line": 1,
+                                  "end_line": 1, "specifier": "pkg.dep", "target_path": "pkg/dep.py",
+                                  "provenance": "absolute_path"})
+        return validate_result(request, CodeGraphResult.model_validate(result))
+
+    monkeypatch.setattr(transport, "extract", extract)
+    with snapshots.snapshot(tmp_path, mode="all") as value:
+        options = settings.load(value.repo, value.env, value.settings_sha)
+        options["_graph"] = True
+        plan = planning.plan_review(value.repo, value.env, value.base_sha, value.head_sha,
+                                    value.merge_base, options, lambda: False)
+        assert {unit.path for unit in plan.units} >= {"main.py", "pkg/dep.py"}
+        graph, diagnostics = enrichment.enrich(value.repo, value.env, plan, options, {})
+    assert diagnostics["status"] == "ready"
+    assert diagnostics["extractor_version"] == EXTRACTOR_VERSION
+    assert graph == {}

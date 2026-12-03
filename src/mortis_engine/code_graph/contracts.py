@@ -22,8 +22,9 @@ MAX_RESULT_BYTES = 32 * 1024 * 1024
 MAX_FACTS = 100_000
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
 EXTRACTION_SECONDS = 120
-EXTRACTOR_VERSION = "tree-sitter/0.27.0-mortis/9"
-PREVIOUS_EXTRACTOR_VERSION = "tree-sitter/0.26.1-mortis/8"
+EXTRACTOR_VERSION = "tree-sitter/0.27.0-mortis/10"
+PREVIOUS_EXTRACTOR_VERSION = "tree-sitter/0.27.0-mortis/9"
+OLDER_EXTRACTOR_VERSION = "tree-sitter/0.26.1-mortis/8"
 LEGACY_EXTRACTOR_VERSION = "tree-sitter/0.26.1-mortis/7"
 APP_EXTRACTOR_VERSION = "tree-sitter/0.25.2-mortis/6"
 
@@ -152,14 +153,14 @@ class CodeGraphSymbol(CodeGraphLocation):
 class CodeGraphImport(CodeGraphLocation):
     specifier: GraphText = Field(min_length=1, max_length=2000)
     target_path: RepositoryPath | None = None
-    provenance: Literal["relative_path", "unresolved"]
+    provenance: Literal["relative_path", "absolute_path", "unresolved"]
 
     @model_validator(mode="after")
     def resolution(self) -> Self:
         if (self.target_path is None) != (self.provenance == "unresolved"):
             raise ValueError("Unresolved imports must have no target")
-        if self.target_path is not None and not self.specifier.startswith("."):
-            raise ValueError("Only relative-file import resolution is supported")
+        if self.target_path is not None and (self.provenance == "relative_path") != self.specifier.startswith("."):
+            raise ValueError("Resolved import provenance must match its specifier")
         return self
 
 
@@ -248,7 +249,8 @@ class CodeGraphRequest(StrictModel):
     repository_id: int = Field(gt=0, le=2**63 - 1, strict=True)
     commit_sha: GitSha
     extractor_version: Literal[
-        EXTRACTOR_VERSION, PREVIOUS_EXTRACTOR_VERSION, LEGACY_EXTRACTOR_VERSION, APP_EXTRACTOR_VERSION
+        EXTRACTOR_VERSION, PREVIOUS_EXTRACTOR_VERSION, OLDER_EXTRACTOR_VERSION, LEGACY_EXTRACTOR_VERSION,
+        APP_EXTRACTOR_VERSION,
     ] = EXTRACTOR_VERSION
     policy_digest: Digest
     limits: CodeGraphLimits = Field(default_factory=CodeGraphLimits)

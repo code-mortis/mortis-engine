@@ -5,12 +5,13 @@ from pathlib import PurePosixPath
 
 from .contracts import (
     EXTRACTOR_VERSION,
+    OLDER_EXTRACTOR_VERSION,
     PREVIOUS_EXTRACTOR_VERSION,
     CodeGraphRequest,
     CodeGraphResult,
     source_lines,
 )
-from .syntax import LANGUAGES, import_target
+from .syntax import LANGUAGES, import_target, python_module_targets
 
 
 def validate_result(request: CodeGraphRequest, result: CodeGraphResult) -> CodeGraphResult:
@@ -44,7 +45,7 @@ def validate_result(request: CodeGraphRequest, result: CodeGraphResult) -> CodeG
             if item.status != "failed" or item.reason != "invalid_encoding" or item.line_count is not None:
                 raise ValueError("Parser claimed invalid source was parsed") from None
             continue
-        if (request.extractor_version in {PREVIOUS_EXTRACTOR_VERSION, EXTRACTOR_VERSION}
+        if (request.extractor_version in {OLDER_EXTRACTOR_VERSION, PREVIOUS_EXTRACTOR_VERSION, EXTRACTOR_VERSION}
                 and item.status == "failed" and item.reason == "parse_error"):
             if item.line_count is not None:
                 raise ValueError("Parser returned invalid file coverage")
@@ -81,8 +82,11 @@ def validate_result(request: CodeGraphRequest, result: CodeGraphResult) -> CodeG
         evidence = item.name if hasattr(item, "name") else item.specifier
         if evidence not in fragment:
             raise ValueError("Parser fact is absent from its source range")
+    # Absolute Python module resolution starts with the current extractor; older parsers never resolve it.
+    python_modules = python_module_targets(manifest) if request.extractor_version == EXTRACTOR_VERSION else None
     for item in result.imports:
-        target = import_target(item.file_path, item.specifier, languages[item.file_path], available)
+        target = import_target(item.file_path, item.specifier, languages[item.file_path], available,
+                               python_modules=python_modules)
         if item.target_path != target:
             raise ValueError("Parser returned an unvalidated import target")
     return result
