@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Review tool folder exclusions match only a folder whose own name starts with a dot and ends with `review`, such as `.codereview/` or `src/.aireview/`. Files such as `.github/actions/code-review/action.yml` are eligible again.
-- Private key exclusions check the file extension, not every dotted part of the name. Files such as `src/api.key.ts` are eligible again. Key files stay excluded with backup, editor, template, numbered, `.txt` or `~` suffixes, such as `certs/server.KEY.bak`, `cert.pem.in` and `server.key~`.
+- Private key exclusions no longer exclude program source whose name contains a key suffix. Files such as `src/api.key.ts` are eligible again. Any other name with a `.pem`, `.key`, `.p12` or `.pfx` part stays excluded, whatever follows it, such as `certs/server.KEY.bak`, `server.key.bak1`, `server.pem.~1~`, `cert.pem.in` and `server.pem.json`.
 - The file policy version changes from 2 to 3. New review plans and graph requests get a new policy digest, so the first incremental or unchanged-tree comparison after upgrading runs in full. Resumed reviews keep their saved plan. Run `mortis graph build` again before using `--graph`: a parser image built from an earlier release rejects graph requests that contain source for a newly eligible file, and graph context is then unavailable.
 
 ## 0.1.10 - 2026-12-03

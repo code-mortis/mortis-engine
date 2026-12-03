@@ -17,9 +17,13 @@ EXTENSIONS = (
     "wasm node so dylib dll exe o obj a lib class jar pyc pyo pem key p12 pfx lock"
 ).split()
 KEY_SUFFIXES = {"pem", "key", "p12", "pfx"}
-# Backup, editor, template and text-export suffixes that can follow a key extension, e.g. server.key.bak.
-COPY_SUFFIXES = {"bak", "backup", "old", "orig", "save", "sav", "tmp", "temp", "swp", "swo", "copy",
-                 "in", "txt", "dist", "example", "sample", "template", "tpl"}
+# A key suffix part also matches variants such as "key~", "key1" or "key_old", but not "keyboard".
+KEY_PART = re.compile(rf"(?:{'|'.join(sorted(KEY_SUFFIXES))})(?![a-z])")
+# Program source extensions that may end a name with a key part (api.key.ts). Data and text formats are left out.
+SOURCE_SUFFIXES = set((
+    "py pyi js jsx ts tsx mjs cjs java kt kts scala groovy go rs rb php swift c h cpp cc cxx hpp hxx cs "
+    "vb fs m mm sh bash zsh ps1 lua pl pm ex exs erl dart vue svelte astro"
+).split())
 # Matched per directory name in excluded(), because fnmatch "*" also matches "/".
 REVIEW_TOOL_DIR = ".*review"
 NAMES = {
@@ -65,11 +69,9 @@ def template_source_path(path):
 
 
 def key_file(name):
-    """Key extension as the last suffix, or followed only by copy, numbered or "~" suffixes."""
-    suffixes = [part for part in name.lower().rstrip("~#").split(".")[1:] if part]
-    while suffixes and (suffixes[-1] in COPY_SUFFIXES or suffixes[-1].isdigit()):
-        suffixes.pop()
-    return bool(suffixes) and suffixes[-1] in KEY_SUFFIXES
+    """Fail closed: a key part is excluded unless a program source extension ends the name."""
+    suffixes = name.lower().split(".")[1:]
+    return any(KEY_PART.match(part) for part in suffixes) and suffixes[-1] not in SOURCE_SUFFIXES
 
 
 def excluded(path, rules=None):

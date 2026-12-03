@@ -15,9 +15,16 @@ def test_narrowed_rules_keep_ordinary_files_eligible(path):
 @pytest.mark.parametrize("path", [".codereview/notes.py", "a/.aireview/b.py", "src/.AIReview/x.py",
                                   "certs/server.key", "certs/server.KEY.bak", "x/cert.pem.in", "id.p12",
                                   "config/.env.in", "server.key~", "server.key.bak~", ".server.key.swp",
-                                  "server.key.1", "tls.PEM.orig.in", "server.key.", "client.pfx.old"])
+                                  "server.key.1", "tls.PEM.orig.in", "server.key.", "client.pfx.old",
+                                  "certs/server.key.bak1", "server.pem.~1~", "server.key.bak~1", "server.key_old",
+                                  "server.key-2024", "server.pem.json", "server.key.yaml", "server.key.ts~",
+                                  "#server.key#", "server.key.unknownsuffix"])
 def test_review_tool_directories_and_key_copies_stay_excluded(path):
     assert file_policy.excluded(path)
+
+
+def test_key_source_allowlist_stays_within_planned_source_languages():
+    assert file_policy.SOURCE_SUFFIXES <= planning.CODE_SUFFIXES
 
 
 def test_review_tool_pattern_stays_published_for_component_globs():
