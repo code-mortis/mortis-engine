@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+## 0.1.10 - 2026-12-03
+
 - Code graph extraction resolves absolute Python imports of unique local modules from the repository root and regular package roots. Review context still uses relative-file imports only. Run `mortis graph build` again to create parser image `mortis-engine-parser:0.1.4`; saved reviews keep their retained graph context.
+- Absolute resolution is off for repositories with a Python path deeper than 32 parts, which bounds the work of the parser and the host validator.
 - The optional `graph` extra installs the pinned Tree-sitter grammars for callers that run the extractor in their own isolated process.
+- Importing `mortis_engine.code_graph` no longer loads the review or Docker transport modules. Python callers of `mortis_engine.code_graph.enrich` must import it from `mortis_engine.code_graph.enrichment`.
 
 ## 0.1.9 - 2026-11-28
 
