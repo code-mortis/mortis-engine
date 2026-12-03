@@ -209,13 +209,13 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                                   progress=progress)
                 graphs, graph_status = {}, None
                 if graph and plan.batches and not unchanged:
-                    from mortis_engine import code_graph
+                    from mortis_engine.code_graph import enrichment
 
                     progress({"phase": "graph"})
                     retained = history.review_graph(run_id)
                     if retained is None:
                         legacy = bool(saved and session.records)
-                        graphs, graph_status = code_graph.enrich(snap.repo, snap.env, plan, {**options, "_graph": graph},
+                        graphs, graph_status = enrichment.enrich(snap.repo, snap.env, plan, {**options, "_graph": graph},
                                                                  credentials, stopped, legacy=legacy)
                         if not legacy:
                             history.save_review_graph(run_id, graphs, graph_status)

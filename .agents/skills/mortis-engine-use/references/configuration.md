@@ -141,8 +141,8 @@ enable it or increase limits as an implicit recovery step.
 
 Docker is optional for review graph context; Trivy is required for scans.
 `mortis graph build` builds the pinned parser image and can download build
-dependencies. After upgrading to 0.1.6, rerun the build before using graph
-context. `mortis review --graph ...` uses the isolated parser. A review can
+dependencies. After an upgrade that changes the parser image (currently
+`mortis-engine-parser:0.1.4`), rerun the build before using graph context. `mortis review --graph ...` uses the isolated parser. A review can
 use available graph facts when coverage is incomplete and resume with saved
 graph context when present. Do not enable networking, host mounts, inherited
 credentials or Docker-socket access on the parser container.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Code graph extraction resolves absolute Python imports of unique local modules from the repository root and regular package roots. Review context still uses relative-file imports only. Run `mortis graph build` again to create parser image `mortis-engine-parser:0.1.4`; saved reviews keep their retained graph context.
+- The optional `graph` extra installs the pinned Tree-sitter grammars for callers that run the extractor in their own isolated process.
+
 ## 0.1.9 - 2026-11-28
 
 - Security scans check dependency coverage for each supported manifest against inventory from the same directory and ecosystem. They recognize PEP 751 Python lockfiles and can verify an empty npm project from its manifest and lockfile. A dependency fix stays uncertain when the affected package may have moved.
