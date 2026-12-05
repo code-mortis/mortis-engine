@@ -30,7 +30,7 @@ def instructions(options, *, discovery=False):
                          "Security restrictions remain mandatory.")
     origin = "present at this revision" if options.get("review_mode") == "all" else "introduced by the change"
     return header + (
-        f"Require a concrete defect {origin}, a reachable trigger and an observable "
+        f"Require a concrete defect {origin}, a trigger that normal operation can produce and an observable "
         "consequence supported by current code. Check guards, callers and recovery paths. "
         "Speculation, style preferences and optional improvements are excluded at every sensitivity. "
         "All evidence requirements and security restrictions remain mandatory."
