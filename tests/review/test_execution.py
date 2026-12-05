@@ -100,6 +100,41 @@ def test_invalid_coverage_has_one_repair_and_never_completes(monkeypatch):
     assert "validation_diagnostics" in json.loads(calls[1].messages[-1].content)
 
 
+@pytest.mark.parametrize("repaired", [True, False])
+def test_unparsable_result_gets_one_repair(monkeypatch, repaired):
+    calls = []
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(request)
+        if len(calls) == 1 or not repaired:
+            raise InferenceError("malformed_response", "Malformed", consumption_unknown=False,
+                                 usage=Usage(total_tokens=7))
+        return final(request)
+
+    monkeypatch.setattr(gateway, "send", send)
+    state, report, _ = engine.run(None, {}, plan(), CONNECTION, OPTIONS, {})
+    assert len(calls) == 2
+    repair = json.loads(calls[1].messages[-1].content)
+    assert repair["validation_diagnostics"]["issues"][0]["code"] == "malformed_response"
+    assert "previous_result_draft" not in repair
+    if repaired:
+        assert state == "completed"
+    else:
+        assert state == "failed" and report["errors"][0]["message"] == "malformed_response"
+
+
+def test_unparsable_result_with_unknown_usage_is_not_repaired(monkeypatch):
+    calls = []
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(request)
+        raise InferenceError("malformed_response", "Malformed", consumption_unknown=True)
+
+    monkeypatch.setattr(gateway, "send", send)
+    state, report, _ = engine.run(None, {}, plan(), CONNECTION, OPTIONS, {})
+    assert state == "failed" and len(calls) == 1
+
+
 @pytest.mark.parametrize(("first_usage", "expected"), [(10, "completed"), (650, "partial")])
 def test_analysis_waits_for_temporary_reservation_and_respects_settled_usage(monkeypatch, first_usage, expected):
     checking_second = asyncio.Event()

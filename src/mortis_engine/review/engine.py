@@ -82,6 +82,11 @@ class BatchResult(StrictModel):
     findings: list[EngineFinding] = Field(max_length=500)
 
 
+MALFORMED_FEEDBACK = {"issues": [{"code": "malformed_response", "field": [],
+                                  "message": "Return one valid JSON result that matches the supplied schema."}],
+                      "truncated": False}
+
+
 class ResultValidationError(ValueError):
     def __init__(self, code, field, message):
         super().__init__(message)

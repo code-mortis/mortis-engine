@@ -78,6 +78,19 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     if (exc.code == "output_limit" and exc.usage.total_tokens is not None
                             and not exc.consumption_unknown and not recovered):
                         return engine._recovery_batches(batch, request, sources, batch.key)
+                    if (exc.code == "malformed_response" and exc.usage.total_tokens is not None
+                            and not exc.consumption_unknown and not recovered and repairs < 1
+                            and rounds < engine.ROUNDS[batch.options["effort"]] and not cancelled()):
+                        # An unparsable result gets the single repair a schema-invalid result gets;
+                        # the raw response is never replayed or stored.
+                        rounds += 1
+                        repairs += 1
+                        request = engine._next_request(batch, supporting, notices,
+                            remaining_source_rounds=engine.ROUNDS[batch.options["effort"]] - rounds,
+                            allow_source_reads=rounds < engine.ROUNDS[batch.options["effort"]], repair=True,
+                            validation=engine.MALFORMED_FEEDBACK, candidate_draft=candidate_draft)
+                        request = request.model_copy(update={"session_id": session_id})
+                        continue
                     code = ("cancelled" if stopped() else "deadline") if cancelled() else exc.code
                     fail(batch, code)
                     return
