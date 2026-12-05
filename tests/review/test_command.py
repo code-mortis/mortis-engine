@@ -186,8 +186,16 @@ def test_standard_local_modes_and_saved_reports(repo, profile, monkeypatch, caps
         payload = json.loads(request.messages[0].content)
         seen.extend((unit["path"], unit["source"]) for unit in payload["assigned_units"])
         assert request.effort == "high"
+        # Discovery nominates likely defects; the assessment policy keeps the evidence bar.
+        assert "Report likely defects" in payload["reporting_policy"]
+        assert "reachable trigger" not in payload["reporting_policy"]
         if mode == "all":
-            assert "introduced by this PR" not in request.instructions
+            assert "by this PR" not in request.instructions
+            assert "activate a failure" not in request.instructions
+            assert "present at this revision" in request.instructions
+        else:
+            assert "introduced or activated by this PR" in request.instructions
+            assert "activate a failure on an unchanged line" in request.instructions
         return Response(output={"task_key": payload["task_key"], "completed_units": [
             u["key"] for u in payload["assigned_units"]], "findings": []}, usage=Usage(total_tokens=5))
 

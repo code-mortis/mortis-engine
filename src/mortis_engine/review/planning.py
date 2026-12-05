@@ -44,8 +44,7 @@ DEFAULT_PATTERNS = (
     "**/.pnp.loader.mjs", "**/.terraform.lock.hcl", "**/.yarn/{cache,unplugged,releases,sdks,patches}/**",
 )
 BUILTIN_RULE = (
-    "Check changed behavior against its callers, validation and failure paths. Report only concrete "
-    "introduced defects with a reachable trigger and observable consequence. Verify authorization, "
+    "Check changed behavior against its callers, validation and failure paths. Verify authorization, "
     "data integrity, resource bounds and recovery where relevant; support conclusions with source."
 )
 
@@ -71,7 +70,7 @@ def system_rule(path, *, full_tree=False):
     specific = next((text for extensions, text in BUILTIN_CHECKS if suffix in extensions.split()), "")
     general = BUILTIN_RULE
     if full_tree:
-        general = general.replace("changed behavior", "behavior").replace("introduced defects", "defects")
+        general = general.replace("changed behavior", "behavior")
         specific = specific.replace("changed implementation", "implementation")
     return "\n\n".join(filter(None, (general, specific)))
 
