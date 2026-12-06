@@ -87,6 +87,13 @@ ATTRIBUTION_INSTRUCTIONS = (
     "Use empty required_base_paths when comparison is already sufficient. "
 )
 
+REFUTE_INSTRUCTIONS = (
+    "\n\nA previous assessment confirmed this proposal. Independently try to refute it: look for supplied guards, "
+    "callers, types, documented semantics and recovery paths that prevent the failure, and for a trigger that "
+    "current callers cannot produce. Confirm only if the failure survives this check; otherwise reject or remain "
+    "uncertain with the counterevidence."
+)
+
 AFFECTED_CHANGE_INSTRUCTIONS = (
     " attribution.affected_changes records deletions and Git-detected renames verified against the pinned "
     "merge base and head. A deleted path is absent from changed_paths, which lists eligible current paths. "

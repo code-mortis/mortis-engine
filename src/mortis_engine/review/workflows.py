@@ -118,6 +118,12 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
     for round in range(3):
         result = await _ask(session, "assessment", f"{task_key}:{round}", context, instructions,
                             assessment.output_schema(context), assessment.validate_response, options)
+        if (options.get("review_sensitivity") == "low_noise" and result.get("verdict") == "confirmed"
+                and not result.get("required_paths") and not result.get("required_base_paths")):
+            # Low noise keeps a confirmation only when an independent refutation attempt also confirms it.
+            result = await _ask(session, "assessment", f"{task_key}:{round}:refute", context,
+                                instructions + assessment.REFUTE_INSTRUCTIONS, assessment.output_schema(context),
+                                assessment.validate_response, options)
         requested = result.pop("required_paths", [])
         base_requested = result.pop("required_base_paths", [])
         if not requested and not base_requested:
