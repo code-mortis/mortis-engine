@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import math
+import re
 import time
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -125,7 +126,8 @@ def _without_grammar(body, schema):
     output.pop("format")
     if not output:
         body.pop("output_config")
-    instruction = ("Return only one JSON value, without Markdown or other text, that satisfies this JSON Schema:\n"
+    instruction = ("Reply with only one JSON object that satisfies the JSON Schema below. The first character of your "
+                   "reply must be { and the last must be }. Write no text, Markdown or code fence before or after it.\n"
                    + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
     body["system"] = f"{body['system']}\n\n{instruction}" if body.get("system") else instruction
     return body
@@ -349,7 +351,7 @@ def _usage(protocol, data):
                  cache_read_tokens=cached, cache_write_tokens=written, reasoning_tokens=reasoning)
 
 
-def _json(text):
+def _json(text, *, embedded=False):
     def reject_constant(_):
         raise ValueError("Nonfinite JSON number")
     def unique(pairs):
@@ -359,10 +361,25 @@ def _json(text):
                 raise ValueError("Duplicate JSON property")
             result[key] = value
         return result
-    return json.loads(text, parse_constant=reject_constant, object_pairs_hook=unique)
+    try:
+        return json.loads(text, parse_constant=reject_constant, object_pairs_hook=unique)
+    except ValueError:
+        if not embedded:
+            raise
+    # Unconstrained answers can put prose or a Markdown fence before the object; accept only an object that
+    # starts a line and runs to the end of the reply, apart from a closing fence.
+    decoder = json.JSONDecoder(parse_constant=reject_constant, object_pairs_hook=unique)
+    for match in re.finditer(r"(?:^|\n)[ \t]*(?:```(?:json)?[ \t]*\n[ \t]*)?(?=\{)", text):
+        try:
+            value, end = decoder.raw_decode(text, match.end())
+        except ValueError:
+            continue
+        if text[end:].strip() in {"", "```"}:
+            return value
+    raise ValueError("No complete JSON object in the unconstrained answer")
 
 
-def decode_response(protocol: str, data: dict, request: Request, request_id=None) -> Response:
+def decode_response(protocol: str, data: dict, request: Request, request_id=None, *, unconstrained=False) -> Response:
     if not isinstance(data, dict):
         raise _invalid()
     usage = _usage(protocol, data)
@@ -468,7 +485,7 @@ def decode_response(protocol: str, data: dict, request: Request, request_id=None
         if not content and not calls:
             raise ValueError()
         if request.output_schema is not None and not calls:
-            output = _json(content)
+            output = _json(content, embedded=unconstrained)
             Draft202012Validator(request.output_schema).validate(output)
         return Response(content=content, tool_calls=calls, usage=usage, request_id=request_id,
                         finish_reason="tool_calls" if calls else "complete", output=output,
@@ -704,5 +721,7 @@ async def send(connection: dict, credentials: dict, request: Request, *, client:
         _UNCOMPILABLE[key] = None
         while len(_UNCOMPILABLE) > MAX_UNCOMPILABLE:
             _UNCOMPILABLE.pop(next(iter(_UNCOMPILABLE)))
+        constrained = False
         data, identity = await dispatch(_without_grammar(body, request.output_schema))
-    return decode_response(protocol, data, request, identity)
+    return decode_response(protocol, data, request, identity,
+                           unconstrained=protocol == "anthropic" and request.output_schema is not None and not constrained)
