@@ -1,4 +1,5 @@
-"""Bounded direct HTTP protocols. No provider selection or automatic inference retry."""
+"""Bounded direct HTTP protocols. No provider selection or automatic inference retry, except one
+unconstrained resend after the provider rejects a response schema before generation."""
 
 import asyncio
 import copy
@@ -76,6 +77,57 @@ def _strict_schema(schema):
     if isinstance(schema, list):
         return all(_strict_schema(item) for item in schema)
     return True
+
+
+# Anthropic structured outputs reject these keywords (checked against the API on 2026-12-06).
+ANTHROPIC_UNSUPPORTED = frozenset({"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+                                   "multipleOf", "maxItems", "uniqueItems"})
+SCHEMA_MAPS = frozenset({"properties", "$defs", "definitions", "patternProperties", "dependentSchemas", "dependentRequired"})
+SCHEMA_VALUES = frozenset({"enum", "const", "default", "examples"})
+
+
+def _anthropic_schema(node):
+    """Move rejected limits into descriptions; responses are still validated against the full schema."""
+    if isinstance(node, list):
+        return [_anthropic_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    result, hints = {}, []
+    for key, value in node.items():
+        if key in ANTHROPIC_UNSUPPORTED or key == "minItems" and value > 1:
+            hints.append(f"{key}={json.dumps(value)}")
+        elif key in SCHEMA_MAPS and isinstance(value, dict):
+            result[key] = {name: _anthropic_schema(child) for name, child in value.items()}
+        elif key in SCHEMA_VALUES:
+            result[key] = value
+        else:
+            result[key] = _anthropic_schema(value)
+    if hints:
+        result["description"] = " ".join([*filter(None, [result.get("description")]), *hints])
+    return result
+
+
+# Schemas the provider could not compile, so later requests skip the doomed constrained attempt.
+_UNCOMPILABLE: dict[str, None] = {}
+MAX_UNCOMPILABLE = 256
+
+
+def _schema_key(endpoint, model, schema):
+    # One endpoint's or model's grammar limit must not change requests to another.
+    return digest(json.dumps([endpoint, model, schema], sort_keys=True, ensure_ascii=False))
+
+
+def _without_grammar(body, schema):
+    """Ask for the schema in the system prompt when the provider cannot constrain decoding to it."""
+    body = copy.deepcopy(body)
+    output = body["output_config"]
+    output.pop("format")
+    if not output:
+        body.pop("output_config")
+    instruction = ("Return only one JSON value, without Markdown or other text, that satisfies this JSON Schema:\n"
+                   + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+    body["system"] = f"{body['system']}\n\n{instruction}" if body.get("system") else instruction
+    return body
 
 
 def _extra_body(body, extra):
@@ -237,7 +289,7 @@ def encode_request(protocol: str, connection: dict, request: Request) -> dict:
             body["tool_choice"] = {"type": "auto" if request.tool_choice == "auto" else "any"} if request.tool_choice in {"auto", "required"} else {
                 "type": "tool", "name": request.tool_choice}
         if request.output_schema is not None:
-            body["output_config"] = {"format": {"type": "json_schema", "schema": request.output_schema}}
+            body["output_config"] = {"format": {"type": "json_schema", "schema": _anthropic_schema(request.output_schema)}}
         if request.effort:
             body.setdefault("output_config", {})["effort"] = request.effort
     else:
@@ -529,12 +581,21 @@ async def post_json(client: httpx.AsyncClient, url: str, headers, body: dict | b
                         error_type = error.get("code") or error.get("type") if isinstance(error, dict) else None
                         if error_type in {"insufficient_quota", "billing_hard_limit_reached", "credit_balance_too_low"}:
                             code = "quota"
+                        detail = error.get("message") if isinstance(error, dict) else None
+                        # Classify known schema rejections; provider text never reaches the error message.
+                        if status == 400 and error_type == "invalid_request_error" and isinstance(detail, str):
+                            if detail.startswith("The compiled grammar is too large"):
+                                code = "schema_too_large"
+                            elif detail.startswith("output_config.format.schema:"):
+                                code = "schema_unsupported"
                     except (ValueError, UnicodeError, RecursionError):
                         pass
                     known_rejection = status in {400, 401, 403, 404, 405, 413, 415, 422, 429}
                     raise InferenceError(code, {"authentication": "The provider denied the connection credentials.",
                                                "rate_limit": "The provider rate limit was reached.",
-                                               "quota": "The provider quota or credit balance was exhausted."}.get(
+                                               "quota": "The provider quota or credit balance was exhausted.",
+                                               "schema_too_large": "The selected provider cannot compile this response schema.",
+                                               "schema_unsupported": "The selected provider rejected a keyword in the response schema."}.get(
                                                    code, "The provider rejected the inference request."),
                                          request_id=identity, status_code=status,
                                          retryable=known_rejection and status in (retry_codes if retry_codes is not None else [429]) and code not in {"quota", "authentication"},
@@ -623,6 +684,24 @@ async def send(connection: dict, credentials: dict, request: Request, *, client:
     if endpoint.hostname == "opencode.ai" and endpoint.path.rstrip("/") == "/zen/go/v1":
         headers["User-Agent"] = f"code-mortis/{__version__}"
         headers["x-opencode-session"] = request.session_id
-    data, identity = await post_json(client, base + suffix, headers, body, stopped=stopped,
-                                     timeout=duration - (time.monotonic() - started) if duration is not None else None, retry_codes=options.get("retry_codes"))
+    constrained = protocol == "anthropic" and "format" in body.get("output_config", {})
+    key = _schema_key(base, connection["model"], request.output_schema) if constrained else None
+    if key in _UNCOMPILABLE:
+        body = _without_grammar(body, request.output_schema)
+        constrained = False
+
+    def dispatch(payload):
+        return post_json(client, base + suffix, headers, payload, stopped=stopped,
+                         timeout=duration - (time.monotonic() - started) if duration is not None else None,
+                         retry_codes=options.get("retry_codes"))
+    try:
+        data, identity = await dispatch(body)
+    except InferenceError as exc:
+        if exc.code != "schema_too_large" or not constrained:
+            raise
+        # The provider rejected the request before generation, so one unconstrained attempt cannot double-charge.
+        _UNCOMPILABLE[key] = None
+        while len(_UNCOMPILABLE) > MAX_UNCOMPILABLE:
+            _UNCOMPILABLE.pop(next(iter(_UNCOMPILABLE)))
+        data, identity = await dispatch(_without_grammar(body, request.output_schema))
     return decode_response(protocol, data, request, identity)
