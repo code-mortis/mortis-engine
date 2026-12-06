@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.15 - 2026-12-06
+
+- Fixes Anthropic answers that were sent without the schema constraint after a `schema_too_large` rejection. In live tests with Claude Haiku 5.5, about a quarter of these answers put prose before the JSON object, so the result failed as `malformed_response`. The fallback instruction now asks for only one JSON object, from `{` to `}`. If an answer still has prose or a Markdown fence before the object, Mortis takes the object that starts a line and runs to the end of the answer, and checks it against the full schema. Constrained answers are parsed strictly, as before.
+
 ## 0.1.14 - 2026-12-06
 
 - Anthropic and Bedrock Claude requests no longer send the JSON Schema keywords that Claude structured outputs reject: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `maxItems`, `uniqueItems` and `minItems` above 1. Each removed limit is added to the field description. Responses are still checked against the full schema. Before this change, structured requests with these keywords, such as reviews, failed with HTTP 400 on these connections. Other protocols send the schema unchanged.
