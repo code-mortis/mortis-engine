@@ -9,7 +9,7 @@ import pytest
 from mortis_engine import assessments, gateway, operations
 from mortis_engine.history import History, encode
 from mortis_engine.llm_http import InferenceError
-from mortis_engine.review import source, workflows
+from mortis_engine.review import assessment, source, workflows
 from mortis_engine.review.context import source_id
 from mortis_engine.review.service import effective_connection
 from mortis_engine.review.settings import RepoSettings
@@ -472,6 +472,39 @@ def test_duplicate_review_candidates_have_distinct_durable_attempts(local, monke
         assert review() == result
 
     assert prior_counts == [0, 1]
+
+
+@pytest.mark.parametrize("sensitivity", ["low_noise", "balanced"])
+def test_low_noise_confirmation_must_survive_refutation(local, monkeypatch, sensitivity):
+    repo, base, head = local
+    candidate = {"path": "app.py", "start_line": 2, "end_line": 2, "content": "Zero crashes division",
+                 "existing_code": "    return 1 / value", "source_sha": head}
+    options = {**RepoSettings().model_dump(), "review_sensitivity": sensitivity, "_settings_sha": base,
+               "_assessment_task_key_policy": workflows.ASSESSMENT_TASK_KEY_POLICY}
+    refutations = []
+
+    async def send(connection, credentials, request, **kwargs):
+        refuting = assessment.REFUTE_INSTRUCTIONS.strip() in request.instructions
+        refutations.append(refuting)
+        return Response(output={**decision("rejected" if refuting else "confirmed"), "required_base_paths": []},
+                        usage=Usage(total_tokens=7))
+
+    monkeypatch.setattr(gateway, "send", send)
+    with History(repo) as history, source.local_repository(repo, object_cache=history.objects) as (isolated, env):
+        run_id = history.begin("review", "main", {"triage_versions": {}})
+        report = {"run_id": run_id, "head_sha": head, "base_sha": base, "status": "completed", "findings": [candidate]}
+        session = Session(effective_connection(CONNECTION, options), {}, history=history, run_id=run_id)
+        result = asyncio.run(workflows.postprocess(isolated, env, report, options, session))
+        key = result["candidates"][0]["id"]
+        attempts = set(history.attempts(run_id))
+
+    if sensitivity == "low_noise":
+        assert refutations == [False, True]
+        assert result["candidates"][0]["result"]["verdict"] == "rejected" and not result["findings"]
+        assert attempts == {("assessment", f"{key}:0"), ("assessment", f"{key}:0:refute")}
+    else:
+        assert refutations == [False]
+        assert result["candidates"][0]["result"]["verdict"] == "confirmed" and result["findings"]
 
 
 def failed_review(local, monkeypatch, *, unknown=False, task_key_policy=workflows.ASSESSMENT_TASK_KEY_POLICY):
