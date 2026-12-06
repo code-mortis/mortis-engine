@@ -842,3 +842,24 @@ def test_schema_rejections_are_never_retryable_even_when_400_is_configured(messa
                 await llm_http.post_json(client, "https://provider.example/v1", {}, {}, timeout=1, retry_codes=[400, 429])
             assert caught.value.code == code and caught.value.retryable is False
     asyncio.run(run())
+
+
+def test_remembered_grammar_rejection_includes_the_tool_schemas(monkeypatch):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    monkeypatch.setattr(llm_http, "_UNCOMPILABLE", {})
+    observed = []
+    async def handler(wire):
+        payload = json.loads(wire.content)
+        observed.append(("tools" in payload, "format" in payload.get("output_config", {})))
+        if "tools" in payload:
+            return httpx.Response(400, json=GRAMMAR)
+        return httpx.Response(200, json=result("anthropic"))
+    tool = Tool(name="read_source", description="Read source.", parameters=SCHEMA)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+            with pytest.raises(llm_http.InferenceError):
+                await llm_http.send(connection("anthropic"), {"api_key": "secret"},
+                                    request(output_schema=SCHEMA, tools=[tool]), client=client)
+            await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+    asyncio.run(run())
+    assert observed == [(True, True), (True, False), (False, True)]

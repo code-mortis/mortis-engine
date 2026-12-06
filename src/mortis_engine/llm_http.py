@@ -113,9 +113,9 @@ _UNCOMPILABLE: dict[str, None] = {}
 MAX_UNCOMPILABLE = 256
 
 
-def _schema_key(endpoint, model, schema):
-    # One endpoint's or model's grammar limit must not change requests to another.
-    return digest(json.dumps([endpoint, model, schema], sort_keys=True, ensure_ascii=False))
+def _schema_key(endpoint, model, schema, tools):
+    # The grammar covers the output schema and strict tools; one endpoint's or model's limit must not affect another.
+    return digest(json.dumps([endpoint, model, schema, tools], sort_keys=True, ensure_ascii=False))
 
 
 def _without_grammar(body, schema):
@@ -686,7 +686,7 @@ async def send(connection: dict, credentials: dict, request: Request, *, client:
         headers["User-Agent"] = f"code-mortis/{__version__}"
         headers["x-opencode-session"] = request.session_id
     constrained = protocol == "anthropic" and "format" in body.get("output_config", {})
-    key = _schema_key(base, connection["model"], request.output_schema) if constrained else None
+    key = _schema_key(base, connection["model"], request.output_schema, body.get("tools")) if constrained else None
     if key in _UNCOMPILABLE:
         body = _without_grammar(body, request.output_schema)
         constrained = False
