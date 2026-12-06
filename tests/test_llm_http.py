@@ -829,3 +829,16 @@ def test_remembered_grammar_rejection_is_scoped_to_endpoint_and_model(monkeypatc
     assert observed == [("small.example", "exact-custom-model", True), ("small.example", "exact-custom-model", False),
                         ("provider.example", "exact-custom-model", True), ("small.example", "other-model", True),
                         ("small.example", "other-model", False)]
+
+
+@pytest.mark.parametrize("message,code", [(GRAMMAR["error"]["message"], "schema_too_large"),
+    ("output_config.format.schema: For 'array' type, property 'maxItems' is not supported", "schema_unsupported")])
+def test_schema_rejections_are_never_retryable_even_when_400_is_configured(message, code):
+    async def handler(wire):
+        return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": message}})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(llm_http.InferenceError) as caught:
+                await llm_http.post_json(client, "https://provider.example/v1", {}, {}, timeout=1, retry_codes=[400, 429])
+            assert caught.value.code == code and caught.value.retryable is False
+    asyncio.run(run())

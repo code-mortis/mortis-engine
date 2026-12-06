@@ -1,5 +1,6 @@
 """Bounded direct HTTP protocols. No provider selection or automatic inference retry, except one
-unconstrained resend after the provider rejects a response schema before generation."""
+unconstrained Anthropic resend after a schema_too_large rejection, which happens before generation.
+Other schema rejections, including schema_unsupported, fail without a resend."""
 
 import asyncio
 import copy
@@ -598,7 +599,7 @@ async def post_json(client: httpx.AsyncClient, url: str, headers, body: dict | b
                                                "schema_unsupported": "The selected provider rejected a keyword in the response schema."}.get(
                                                    code, "The provider rejected the inference request."),
                                          request_id=identity, status_code=status,
-                                         retryable=known_rejection and status in (retry_codes if retry_codes is not None else [429]) and code not in {"quota", "authentication"},
+                                         retryable=known_rejection and status in (retry_codes if retry_codes is not None else [429]) and code not in {"quota", "authentication", "schema_too_large", "schema_unsupported"},
                                          retry_after=_retry_after(response.headers.get("retry-after")),
                                          consumption_unknown=not known_rejection)
                 try:
