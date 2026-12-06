@@ -416,3 +416,11 @@ def test_converse_accepts_optional_reasoning_signature():
     result = execute(lambda wire: httpx.Response(200, json=data), query=request(max_output_tokens=0))
     assert result.content == "Done"
     assert result.provider_data["anthropic_content"][0] == {"type": "thinking", "thinking": "inspect"}
+
+
+def test_converse_schema_omits_limits_that_claude_rejects():
+    schema = {"type": "object", "additionalProperties": False, "required": ["count"],
+              "properties": {"count": {"type": "integer", "minimum": 0}}}
+    body = bedrock.encode_converse(connection(), request(output_schema=schema))
+    sent = json.loads(body["outputConfig"]["textFormat"]["structure"]["jsonSchema"]["schema"])
+    assert sent["properties"]["count"] == {"type": "integer", "description": "minimum=0"}
