@@ -1,0 +1,84 @@
+"""Public assessment contract shared by Engine reviews and other workflow hosts.
+
+Hosts such as the Code Mortis app run their own jobs, budgets and persistence, and use this module for
+what the model is asked and how its answers are checked. Each saved run records its policy version, so
+a resumed or retried assessment keeps the exact instructions it started with.
+"""
+
+from . import assessment, engine, planning, policy
+
+LEGACY_ASSESSMENT_POLICY = "mortis-assessment/v1"
+ASSESSMENT_POLICY = "mortis-assessment/v2"
+SUPPORTED_POLICIES = (LEGACY_ASSESSMENT_POLICY, ASSESSMENT_POLICY)
+
+# v1 is the evidence bar before Engine 0.1.12; v2 confirms likely defects that normal operation can trigger.
+_V1_CONFIRM = ("Confirmed requires a concrete current cause, reachable triggering condition, observable consequence, "
+               "and verbatim current-source evidence establishing the mismatch. ")
+_V2_CONFIRM = ("Confirmed requires a concrete current cause, a triggering condition that normal operation can produce "
+               "(concurrent requests or workers, configured settings, supported clients and ordinary inputs), an "
+               "observable consequence, and verbatim current-source evidence of the mismatch. Unsynchronized access to "
+               "shared mutable state from concurrent requests or workers is a reachable trigger; a specific "
+               "interleaving does not need to be demonstrated. Confirm when the supplied source makes the defect "
+               "likely and no supplied counterevidence rules it out. ")
+_V1_MISSING = "Missing necessary context means uncertain. "
+_V2_MISSING = ("Missing context that could rebut the defect means uncertain; missing context that only fails to "
+               "further confirm a likely defect does not. ")
+DELETED_FILE_INSTRUCTIONS = (
+    " The finding concerns a possible dependency on a deleted or renamed file. "
+    "Check reachability, replacement modules, aliases and working fallbacks. A matching "
+    "name alone is insufficient. Request original or current evidence if needed."
+)
+
+# Stable checks shared with hosts; their behavior is covered by the Engine's assessment tests.
+output_schema = assessment.output_schema
+validate_response = assessment.validate_response
+validate_result = assessment.validate_result
+exact_repeat = assessment.exact_repeat
+
+
+def check(version):
+    if version not in SUPPORTED_POLICIES:
+        raise ValueError("The saved assessment policy is unsupported.")
+    return version
+
+
+def base_instructions(version=ASSESSMENT_POLICY):
+    text = assessment.INSTRUCTIONS
+    if check(version) == ASSESSMENT_POLICY:
+        return text
+    for new, old in ((_V2_CONFIRM, _V1_CONFIRM), (_V2_MISSING, _V1_MISSING)):
+        if text.count(new) != 1:
+            raise AssertionError("The assessment instructions no longer contain the v2 evidence bar.")
+        text = text.replace(new, old)
+    return text
+
+
+def instructions(options, context, snapshot=None, *, version=ASSESSMENT_POLICY):
+    """Return the complete assessment instructions for one candidate and its supplied context."""
+    text = base_instructions(version) + "\n\n" + policy.instructions(options, legacy=version == LEGACY_ASSESSMENT_POLICY)
+    attribution = context.get("attribution", {})
+    if attribution.get("version") == 1:
+        text += "\n\n" + assessment.ATTRIBUTION_INSTRUCTIONS
+    if (snapshot or {}).get("affected_triggers"):
+        text += DELETED_FILE_INSTRUCTIONS
+    if attribution.get("affected_changes"):
+        text += assessment.AFFECTED_CHANGE_INSTRUCTIONS
+    if options.get("review_mode") == "all":
+        text = text.replace("introduced by the change", "present in the supplied snapshot")
+    return text
+
+
+def refutation(options, result, *, version=ASSESSMENT_POLICY):
+    """Return the refutation suffix when a confirmed low-noise assessment needs a second, independent check."""
+    if (check(version) == ASSESSMENT_POLICY and options.get("review_sensitivity") == "low_noise"
+            and result.get("verdict") == "confirmed"
+            and not result.get("required_paths") and not result.get("required_base_paths")):
+        return assessment.REFUTE_INSTRUCTIONS
+    return None
+
+
+def review_rule(path, *, full_tree=False, prompt_version=engine.PROMPT_VERSION):
+    """Return the built-in review rule that a planner attaches to a unit for the given PR prompt version."""
+    if prompt_version not in planning.LEGACY_PROMPT_VERSIONS | {engine.PROMPT_VERSION}:
+        raise ValueError("The saved PR prompt version is unsupported")
+    return planning.system_rule(path, full_tree=full_tree, legacy=prompt_version in planning.LEGACY_PROMPT_VERSIONS)

@@ -8,10 +8,19 @@ from mortis_engine.assessment_dispatch import dispatch, replay_order
 from mortis_engine.llm_http import InferenceError
 from mortis_engine.security_scans.payload import check_saved_sources
 
-from . import assessment, background, evidence, planning, policy, summary, verification
+from . import assessment, assessment_policy, background, engine, evidence, planning, summary, verification
 from . import context as review_context
 
 ASSESSMENT_TASK_KEY_POLICY = "candidate/v1"
+
+
+def saved_assessment_policy(saved, *, prefix="_"):
+    """Return the policy of saved options or a saved run plan; unmarked values predate the marker."""
+    if prefix + "assessment_policy" in saved:
+        return assessment_policy.check(saved[prefix + "assessment_policy"])
+    # Engine 0.1.12 recorded PR prompt v3 and already used the v2 bar; earlier saves used v1.
+    return (assessment_policy.ASSESSMENT_POLICY if saved.get(prefix + "prompt_version") == engine.PROMPT_VERSION
+            else assessment_policy.LEGACY_ASSESSMENT_POLICY)
 
 
 def _run(report, options, session):
@@ -75,7 +84,8 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
         if saved:
             pinned_context = saved["context"]
             task_key = saved["task_key"]
-            options = {**options, "_evidence_policy": planning.saved_evidence_policy(saved["options"])}
+            options = {**options, "_evidence_policy": planning.saved_evidence_policy(saved["options"]),
+                       "_assessment_policy": saved_assessment_policy(saved["options"])}
             run = SimpleNamespace(base_sha=run.base_sha, head_sha=run.head_sha,
                                   config={**run.config, "settings": options})
     if task_key is None:
@@ -104,25 +114,15 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
     result = None if context.get("attribution", {}).get("version") == 1 else assessment.exact_repeat(context)
     if result is not None:
         return result
-    instructions = assessment.INSTRUCTIONS + "\n\n" + policy.instructions(options)
-    if context.get("attribution", {}).get("version") == 1:
-        instructions += "\n\n" + assessment.ATTRIBUTION_INSTRUCTIONS
-    if snapshot.get("affected_triggers"):
-        instructions += (" The finding concerns a possible dependency on a deleted or renamed file. "
-                         "Check reachability, replacement modules, aliases and working fallbacks. A matching "
-                         "name alone is insufficient. Request original or current evidence if needed.")
-    if context.get("attribution", {}).get("affected_changes"):
-        instructions += assessment.AFFECTED_CHANGE_INSTRUCTIONS
-    if options.get("review_mode") == "all":
-        instructions = instructions.replace("introduced by the change", "present in the supplied snapshot")
+    version = assessment_policy.check(options.get("_assessment_policy", assessment_policy.ASSESSMENT_POLICY))
+    instructions = assessment_policy.instructions(options, context, snapshot, version=version)
     for round in range(3):
         result = await _ask(session, "assessment", f"{task_key}:{round}", context, instructions,
                             assessment.output_schema(context), assessment.validate_response, options)
-        if (options.get("review_sensitivity") == "low_noise" and result.get("verdict") == "confirmed"
-                and not result.get("required_paths") and not result.get("required_base_paths")):
+        if refute := assessment_policy.refutation(options, result, version=version):
             # Low noise keeps a confirmation only when an independent refutation attempt also confirms it.
             result = await _ask(session, "assessment", f"{task_key}:{round}:refute", context,
-                                instructions + assessment.REFUTE_INSTRUCTIONS, assessment.output_schema(context),
+                                instructions + refute, assessment.output_schema(context),
                                 assessment.validate_response, options)
         requested = result.pop("required_paths", [])
         base_requested = result.pop("required_base_paths", [])

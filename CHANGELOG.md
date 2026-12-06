@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.13 - 2026-12-06
+
+- New public module `mortis_engine.review.assessment_policy` for hosts that run their own review jobs, such as the Code Mortis app. It returns the assessment instructions, the `low_noise` refutation request and the built-in review rule, and re-exports the response checks. It has no I/O. Policy `mortis-assessment/v2` is the 0.1.12 behavior. Policy `mortis-assessment/v1` is the evidence bar from before 0.1.12, without refutation.
+- Saved reviews and pinned assessment inputs record their assessment policy. A resumed review or retried assessment keeps it. A run saved by 0.1.12 resumes with v2, an earlier run with v1, and an unknown policy is rejected. New reviews send the same requests as 0.1.12.
+
 ## 0.1.12 - 2026-12-06
 
 - Review discovery reports likely defects, including a failure on an unchanged line that a changed caller, lock, contract or control flow makes reachable or worse. Assessment still checks the trigger, consequence and source evidence of every candidate. New reviews use PR prompt `mortis-pr-prompt/v3` and a shorter built-in review rule, so the first incremental or unchanged-tree comparison after upgrading runs in full. Saved runs now record their prompt version. A resumed review keeps the prompt it started with, and a run saved before this release resumes with the v2 prompt.

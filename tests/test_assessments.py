@@ -474,13 +474,14 @@ def test_duplicate_review_candidates_have_distinct_durable_attempts(local, monke
     assert prior_counts == [0, 1]
 
 
-@pytest.mark.parametrize("sensitivity", ["low_noise", "balanced"])
-def test_low_noise_confirmation_must_survive_refutation(local, monkeypatch, sensitivity):
+@pytest.mark.parametrize(("sensitivity", "policy"), [("low_noise", "mortis-assessment/v2"), ("balanced", "mortis-assessment/v2"),
+                                                   ("low_noise", "mortis-assessment/v1")])
+def test_low_noise_confirmation_must_survive_refutation(local, monkeypatch, sensitivity, policy):
     repo, base, head = local
     candidate = {"path": "app.py", "start_line": 2, "end_line": 2, "content": "Zero crashes division",
                  "existing_code": "    return 1 / value", "source_sha": head}
     options = {**RepoSettings().model_dump(), "review_sensitivity": sensitivity, "_settings_sha": base,
-               "_assessment_task_key_policy": workflows.ASSESSMENT_TASK_KEY_POLICY}
+               "_assessment_task_key_policy": workflows.ASSESSMENT_TASK_KEY_POLICY, "_assessment_policy": policy}
     refutations = []
 
     async def send(connection, credentials, request, **kwargs):
@@ -498,7 +499,7 @@ def test_low_noise_confirmation_must_survive_refutation(local, monkeypatch, sens
         key = result["candidates"][0]["id"]
         attempts = set(history.attempts(run_id))
 
-    if sensitivity == "low_noise":
+    if sensitivity == "low_noise" and policy == "mortis-assessment/v2":
         assert refutations == [False, True]
         assert result["candidates"][0]["result"]["verdict"] == "rejected" and not result["findings"]
         assert attempts == {("assessment", f"{key}:0"), ("assessment", f"{key}:0:refute")}
