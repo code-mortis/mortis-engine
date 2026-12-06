@@ -686,3 +686,180 @@ def test_anthropic_metadata_failure_has_no_inference_consumption(monkeypatch, fa
             assert not error.value.consumption_unknown
             assert "private-key" not in str(error.value)
     asyncio.run(run())
+
+
+LIMITED = {"type": "object", "additionalProperties": False, "required": ["count", "tags", "properties"],
+           "properties": {"count": {"type": "integer", "minimum": 0, "maximum": 9, "description": "Items."},
+                          "tags": {"type": "array", "items": {"type": "string", "maxLength": 9}, "minItems": 2,
+                                   "maxItems": 3, "uniqueItems": True},
+                          # A property named like a keyword must survive.
+                          "properties": {"type": "object", "additionalProperties": False, "required": ["minimum"],
+                                         "properties": {"minimum": {"type": "number", "multipleOf": 0.5}}}}}
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+def test_anthropic_schema_moves_rejected_limits_and_keeps_full_validation(protocol):
+    task = request(output_schema=LIMITED)
+    body = llm_http.encode_request(protocol, connection(protocol), task)
+    if protocol != "anthropic":
+        assert LIMITED in [body.get("response_format", {}).get("json_schema", {}).get("schema"),
+                           body.get("text", {}).get("format", {}).get("schema")]
+        return
+    sent = body["output_config"]["format"]["schema"]
+    count, tags = sent["properties"]["count"], sent["properties"]["tags"]
+    assert count == {"type": "integer", "description": "Items. minimum=0 maximum=9"}
+    assert tags["description"] == "minItems=2 maxItems=3 uniqueItems=true"
+    assert tags["items"] == {"type": "string", "maxLength": 9}
+    assert "minItems" not in tags and "uniqueItems" not in tags
+    assert sent["properties"]["properties"]["properties"]["minimum"] == {"type": "number", "description": "multipleOf=0.5"}
+    assert task.output_schema == LIMITED
+    valid = json.dumps({"count": 3, "tags": ["a", "b"], "properties": {"minimum": 1.5}})
+    assert llm_http.decode_response(protocol, result(protocol, content=valid), task).output["count"] == 3
+    with pytest.raises(llm_http.InferenceError):
+        too_many = json.dumps({"count": 30, "tags": ["a", "b"], "properties": {"minimum": 1.5}})
+        llm_http.decode_response(protocol, result(protocol, content=too_many), task)
+
+
+def test_anthropic_keeps_supported_min_items():
+    schema = {"type": "object", "additionalProperties": False, "required": ["a"],
+              "properties": {"a": {"type": "array", "items": {"type": "string"}, "minItems": 1}}}
+    body = llm_http.encode_request("anthropic", connection("anthropic"), request(output_schema=schema))
+    assert body["output_config"]["format"]["schema"]["properties"]["a"]["minItems"] == 1
+
+
+GRAMMAR = {"type": "error", "error": {"type": "invalid_request_error", "message":
+           "The compiled grammar is too large, which would cause performance issues. leaked-secret"}}
+
+
+def grammar_handler(observed, *, always_reject=False):
+    async def handler(wire):
+        payload = json.loads(wire.content)
+        observed.append(payload)
+        if "format" in payload.get("output_config", {}) or always_reject:
+            return httpx.Response(400, json=GRAMMAR)
+        return httpx.Response(200, json=result("anthropic"))
+    return handler
+
+
+def test_grammar_rejection_resends_once_without_constraint_and_remembers_schema(monkeypatch):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    monkeypatch.setattr(llm_http, "_UNCOMPILABLE", {})
+    observed = []
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(grammar_handler(observed)), trust_env=False) as client:
+            for _ in range(2):
+                task = request(output_schema=SCHEMA, instructions="trusted instructions", effort="low")
+                response = await llm_http.send(connection("anthropic"), {"api_key": "secret"}, task, client=client)
+                assert response.output == {"ok": True}
+    asyncio.run(run())
+    first, retried, remembered = observed
+    assert first["output_config"] == {"format": {"type": "json_schema", "schema": SCHEMA}, "effort": "low"}
+    assert retried["output_config"] == {"effort": "low"}
+    assert retried["system"].startswith("trusted instructions\n\nReturn only one JSON value")
+    assert json.dumps(SCHEMA, separators=(",", ":")) in retried["system"]
+    assert remembered == retried
+
+
+def test_grammar_rejection_is_classified_without_provider_text_and_not_looped(monkeypatch):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    monkeypatch.setattr(llm_http, "_UNCOMPILABLE", {})
+    observed = []
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(grammar_handler(observed, always_reject=True)),
+                                     trust_env=False) as client:
+            with pytest.raises(llm_http.InferenceError) as caught:
+                await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+            return caught.value
+    error = asyncio.run(run())
+    assert len(observed) == 2
+    assert error.code == "schema_too_large"
+    assert error.consumption_unknown is False and error.retryable is False
+    assert "leaked-secret" not in str(error)
+
+
+@pytest.mark.parametrize("protocol", ["openai", "openai-responses"])
+def test_grammar_rejection_is_not_resent_for_other_protocols(monkeypatch, protocol):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    observed = []
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(grammar_handler(observed, always_reject=True)),
+                                     trust_env=False) as client:
+            with pytest.raises(llm_http.InferenceError) as caught:
+                await llm_http.send(connection(protocol), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+            assert caught.value.code == "schema_too_large"
+    asyncio.run(run())
+    assert len(observed) == 1
+
+
+@pytest.mark.parametrize("message,code", [
+    ("output_config.format.schema: For 'integer' type, property 'minimum' is not supported", "schema_unsupported"),
+    ("max_tokens: field required", "provider_error")])
+def test_other_rejections_are_not_resent(monkeypatch, message, code):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    observed = []
+    async def handler(wire):
+        observed.append(wire)
+        return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": message}})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+            with pytest.raises(llm_http.InferenceError) as caught:
+                await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+            assert caught.value.code == code
+            assert "minimum" not in str(caught.value)
+    asyncio.run(run())
+    assert len(observed) == 1
+
+
+def test_remembered_grammar_rejection_is_scoped_to_endpoint_and_model(monkeypatch):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    monkeypatch.setattr(llm_http, "_UNCOMPILABLE", {})
+    observed = []
+    async def handler(wire):
+        payload = json.loads(wire.content)
+        observed.append((wire.url.host, payload["model"], "format" in payload.get("output_config", {})))
+        if wire.url.host == "small.example" and "format" in payload.get("output_config", {}):
+            return httpx.Response(400, json=GRAMMAR)
+        return httpx.Response(200, json=result("anthropic"))
+    other_model = {**connection("anthropic"), "base_url": "https://small.example/v1", "model": "other-model"}
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+            for saved in ({**connection("anthropic"), "base_url": "https://small.example/v1"}, connection("anthropic"), other_model):
+                await llm_http.send(saved, {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+    asyncio.run(run())
+    assert observed == [("small.example", "exact-custom-model", True), ("small.example", "exact-custom-model", False),
+                        ("provider.example", "exact-custom-model", True), ("small.example", "other-model", True),
+                        ("small.example", "other-model", False)]
+
+
+@pytest.mark.parametrize("message,code", [(GRAMMAR["error"]["message"], "schema_too_large"),
+    ("output_config.format.schema: For 'array' type, property 'maxItems' is not supported", "schema_unsupported")])
+def test_schema_rejections_are_never_retryable_even_when_400_is_configured(message, code):
+    async def handler(wire):
+        return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": message}})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(llm_http.InferenceError) as caught:
+                await llm_http.post_json(client, "https://provider.example/v1", {}, {}, timeout=1, retry_codes=[400, 429])
+            assert caught.value.code == code and caught.value.retryable is False
+    asyncio.run(run())
+
+
+def test_remembered_grammar_rejection_includes_the_tool_schemas(monkeypatch):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    monkeypatch.setattr(llm_http, "_UNCOMPILABLE", {})
+    observed = []
+    async def handler(wire):
+        payload = json.loads(wire.content)
+        observed.append(("tools" in payload, "format" in payload.get("output_config", {})))
+        if "tools" in payload:
+            return httpx.Response(400, json=GRAMMAR)
+        return httpx.Response(200, json=result("anthropic"))
+    tool = Tool(name="read_source", description="Read source.", parameters=SCHEMA)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+            with pytest.raises(llm_http.InferenceError):
+                await llm_http.send(connection("anthropic"), {"api_key": "secret"},
+                                    request(output_schema=SCHEMA, tools=[tool]), client=client)
+            await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+    asyncio.run(run())
+    assert observed == [(True, True), (True, False), (False, True)]
