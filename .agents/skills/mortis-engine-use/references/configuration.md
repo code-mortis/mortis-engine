@@ -67,6 +67,11 @@ controls rules, exclusions, background and an optional model override. The
 profile supplies the provider endpoint and credentials. Use one-run flags for
 requested overrides; do not commit configuration just to run an analysis.
 
+`[review].review_sensitivity` is `low_noise`, `balanced` (default) or `broad`.
+With `low_noise`, each confirmed candidate gets a second assessment that tries
+to refute it, so assessment uses more requests and budget. A resumed review keeps
+the PR prompt version it started with.
+
 ## Subsequent branch reviews
 
 `[review].incremental` and `[review].skip_unchanged` are independent booleans

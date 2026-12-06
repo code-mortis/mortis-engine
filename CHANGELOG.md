@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.12 - 2026-12-06
+
+- Review discovery reports likely defects, including a failure on an unchanged line that a changed caller, lock, contract or control flow makes reachable or worse. Assessment still checks the trigger, consequence and source evidence of every candidate. New reviews use PR prompt `mortis-pr-prompt/v3` and a shorter built-in review rule, so the first incremental or unchanged-tree comparison after upgrading runs in full. Saved runs now record their prompt version. A resumed review keeps the prompt it started with, and a run saved before this release resumes with the v2 prompt.
+- Assessment confirms a defect when normal operation can trigger it, such as concurrent requests or workers, configured settings, supported clients or ordinary inputs, and no supplied counterevidence rules it out. Unsynchronized access to shared mutable state no longer needs a demonstrated interleaving. Missing context makes a verdict uncertain only when it could rebut the defect. Speculative future changes, preference-only refactoring and disproven claims stay rejected.
+- With `review_sensitivity = "low_noise"`, each confirmed candidate gets a second assessment that tries to refute it, and only a finding that survives is reported. This uses more assessment requests, so a tight `assessment_token_budget` may need to be raised. `balanced` and `broad` are unchanged.
+- A discovery result that cannot be parsed gets one repair request when its token usage is known. Unknown usage still fails the batch without a retry.
+- `prepare_batches` accepts the v2 PR prompt again for callers such as the Code Mortis app.
+- On the Martian Code Review Bench offline set (50 PRs, Claude Opus 4.6 judge, `balanced`, revision 7e701d2), Core F1 rose from 46.2 to 53.1 and recall from 36.7% to 54.4%. Precision fell from 62.4% to 51.8%. The `low_noise` refutation was measured only with a proxy judge. Evidence: [mortis-benchmarks](https://github.com/code-mortis/mortis-benchmarks/blob/main/martian-crb/results/martian-crb-2026-12-05.json).
+
 ## 0.1.11 - 2026-12-03
 
 - Review tool folder exclusions match only a folder whose own name starts with a dot and ends with `review`, such as `.codereview/` or `src/.aireview/`. Files such as `.github/actions/code-review/action.yml` are eligible again.
