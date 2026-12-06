@@ -47,6 +47,13 @@ BUILTIN_RULE = (
     "Check changed behavior against its callers, validation and failure paths. Verify authorization, "
     "data integrity, resource bounds and recovery where relevant; support conclusions with source."
 )
+# Prompt versions whose unit rules and discovery text predate likely-defect discovery; saved plans keep them.
+LEGACY_PROMPT_VERSIONS = {"mortis-pr-prompt/v1", "mortis-pr-prompt/v2"}
+LEGACY_BUILTIN_RULE = (
+    "Check changed behavior against its callers, validation and failure paths. Report only concrete "
+    "introduced defects with a reachable trigger and observable consequence. Verify authorization, "
+    "data integrity, resource bounds and recovery where relevant; support conclusions with source."
+)
 
 BUILTIN_CHECKS = (
     ("py pyi", "Trace exceptions, mutable defaults, async boundaries and cleanup through actual Python callers."),
@@ -65,12 +72,12 @@ BUILTIN_CHECKS = (
 )
 
 
-def system_rule(path, *, full_tree=False):
+def system_rule(path, *, full_tree=False, legacy=False):
     suffix = PurePosixPath(path).suffix.lstrip(".").lower()
     specific = next((text for extensions, text in BUILTIN_CHECKS if suffix in extensions.split()), "")
-    general = BUILTIN_RULE
+    general = LEGACY_BUILTIN_RULE if legacy else BUILTIN_RULE
     if full_tree:
-        general = general.replace("changed behavior", "behavior")
+        general = general.replace("changed behavior", "behavior").replace("introduced defects", "defects")
         specific = specific.replace("changed implementation", "implementation")
     return "\n\n".join(filter(None, (general, specific)))
 
@@ -259,12 +266,12 @@ def allowed_context(repo, env, base_sha, head_sha, paths, options, stopped, *, r
     return allowed
 
 
-def rule_for(path, rules, *, full_tree=False):
+def rule_for(path, rules, *, full_tree=False, legacy=False):
     for layer in rules["layers"]:
         for entry in layer["rules"]:
             if ((entry["rule"] or entry["merge_system_rule"]) and rule_matches(path, entry["path"])):
-                return "\n\n".join(filter(None, (system_rule(path, full_tree=full_tree) if entry["merge_system_rule"] else "", entry["rule"])))
-    return system_rule(path, full_tree=full_tree)
+                return "\n\n".join(filter(None, (system_rule(path, full_tree=full_tree, legacy=legacy) if entry["merge_system_rule"] else "", entry["rule"])))
+    return system_rule(path, full_tree=full_tree, legacy=legacy)
 
 
 @dataclass
@@ -565,7 +572,9 @@ def _plan_callers(repo, env, plan, options, changes, triggers, unavailable, bina
         count_before = len(plan.units)
         for start, end, paths in _caller_ranges(sites, 1, len(lines)):
             unit = ReviewUnit("pr-" + "0" * 64, path, old_path, "affected", plan.head_sha, start, end,
-                              "".join(lines[start - 1:end]), "", rule_for(path, plan.rules), "", caller_only=True)
+                              "".join(lines[start - 1:end]), "",
+                              rule_for(path, plan.rules, legacy=options.get("_prompt_version") in LEGACY_PROMPT_VERSIONS),
+                              "", caller_only=True)
             if attach(unit, [(start, end, paths)]):
                 plan.units.append(unit)
         if selected is None and len(plan.units) > count_before:
@@ -652,7 +661,8 @@ def plan_review(repo, env, base_sha, head_sha, merge_base, options, stopped, *,
             if used + size > max_source_bytes:
                 raise ValueError("Required source and diff exceed the aggregate PR source admission limit.")
             units = split_units(selected.path, selected.old_path, selected.status, head_sha,
-                                text, patch, rule_for(selected.path, rules, full_tree=options.get('review_mode') == 'all'),
+                                text, patch, rule_for(selected.path, rules, full_tree=options.get('review_mode') == 'all',
+                                         legacy=options.get("_prompt_version") in LEGACY_PROMPT_VERSIONS),
                                 max_unit_bytes, source_only=source_only)
             size = sum(len((unit.source + unit.patch).encode()) for unit in units)
             if used + size > max_source_bytes:
