@@ -755,7 +755,7 @@ def test_grammar_rejection_resends_once_without_constraint_and_remembers_schema(
     first, retried, remembered = observed
     assert first["output_config"] == {"format": {"type": "json_schema", "schema": SCHEMA}, "effort": "low"}
     assert retried["output_config"] == {"effort": "low"}
-    assert retried["system"].startswith("trusted instructions\n\nReturn only one JSON value")
+    assert retried["system"].startswith("trusted instructions\n\nReply with only one JSON object")
     assert json.dumps(SCHEMA, separators=(",", ":")) in retried["system"]
     assert remembered == retried
 
@@ -863,3 +863,48 @@ def test_remembered_grammar_rejection_includes_the_tool_schemas(monkeypatch):
             await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
     asyncio.run(run())
     assert observed == [(True, True), (True, False), (False, True)]
+
+
+ANSWER = '{"ok":true}'
+
+
+@pytest.mark.parametrize("text", [
+    f"The evidence shows the signature only.\n\n\n{ANSWER}",
+    f"Prose with code:\n\n```python\ndef f(x={{}}): ...\n```\n\n\n{ANSWER}\n",
+    f"```json\n{ANSWER}\n```",
+    f"Here it is:\n```json\n{ANSWER}\n```\n",
+    f'Draft:\n{{"ok":false}}\nFinal:\n{ANSWER}',
+])
+def test_unconstrained_answers_accept_a_final_object_after_prose(text):
+    assert llm_http._json(text, embedded=True) == {"ok": True}
+    with pytest.raises(ValueError):
+        llm_http._json(text)
+
+
+@pytest.mark.parametrize("text", [f"{ANSWER}\nTrailing prose.", "No object at all.", 'Inline {"ok":true} in prose.',
+                                  '{"ok":true,"ok":false}'])
+def test_unconstrained_answers_reject_trailing_text_and_ambiguous_objects(text):
+    with pytest.raises(ValueError):
+        llm_http._json(text, embedded=True)
+
+
+def test_grammar_fallback_answer_with_prose_is_parsed_and_validated(monkeypatch):
+    monkeypatch.setattr(llm_http, "safe_endpoint", lambda url: url)
+    monkeypatch.setattr(llm_http, "_UNCOMPILABLE", {})
+    replies = iter([httpx.Response(400, json=GRAMMAR),
+                    httpx.Response(200, json=result("anthropic", content=f"Short answer first.\n\n\n{ANSWER}")),
+                    httpx.Response(200, json=result("anthropic", content='Again.\n\n{"ok":"yes"}')),
+                    httpx.Response(200, json=result("anthropic", content=f"Constrained prose.\n\n{ANSWER}"))])
+    async def handler(wire):
+        return next(replies)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+            response = await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+            assert response.output == {"ok": True}
+            with pytest.raises(llm_http.InferenceError) as invalid:  # remembered schema: unconstrained, still schema-checked
+                await llm_http.send(connection("anthropic"), {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+            assert invalid.value.code == "malformed_response"
+            other = {**connection("anthropic"), "model": "other-model"}  # constrained answers stay strict
+            with pytest.raises(llm_http.InferenceError):
+                await llm_http.send(other, {"api_key": "secret"}, request(output_schema=SCHEMA), client=client)
+    asyncio.run(run())
