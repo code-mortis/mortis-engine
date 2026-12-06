@@ -16,6 +16,7 @@ from mortis_engine.workflow import Session
 
 from . import (
     assessment,
+    assessment_policy,
     comparison,
     context,
     engine,
@@ -126,6 +127,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_prompt_version"] = saved.get("prompt_version", "mortis-pr-prompt/v2") if saved else engine.PROMPT_VERSION
             if options["_prompt_version"] not in {"mortis-pr-prompt/v2", engine.PROMPT_VERSION}:
                 raise ValueError("The saved PR prompt version is unsupported.")
+            # A resumed run keeps the assessment policy it started with.
+            options["_assessment_policy"] = (workflows.saved_assessment_policy(saved, prefix="") if saved
+                                             else assessment_policy.ASSESSMENT_POLICY)
             options["_affected_caller_policy"] = saved.get("affected_caller_policy") if saved else planning.AFFECTED_CALLER_POLICY
             planning.affected_caller_policy(options)
             if attribution not in {None, assessment.LEGACY_ATTRIBUTION_VERSION, assessment.ATTRIBUTION_VERSION}:
@@ -187,6 +191,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "source_tool_policy": source_tool_policy, "evidence_policy": options["_evidence_policy"],
                     "discovery_result_policy": options["_discovery_result_policy"],
                     "prompt_version": options["_prompt_version"],
+                    "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],
                     **({"comparison": selection} if selection else {})})
             options["_triage_snapshot"] = decisions

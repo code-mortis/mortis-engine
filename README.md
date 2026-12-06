@@ -606,6 +606,13 @@ The `mortis_engine.cli` package contains terminal commands. Python callers can i
 `mortis_engine.operations` also exports `list_assessments`, `retry_assessment`,
 `list_findings` and `triage` for the corresponding local follow-up commands.
 
+Hosts that run their own review jobs, such as the Code Mortis app, can use
+`mortis_engine.review.assessment_policy` for the assessment instructions, the `low_noise`
+refutation check, the response checks and the built-in review rule. It has no I/O.
+`mortis-assessment/v2` is the current policy. `mortis-assessment/v1` keeps the evidence bar
+from before 0.1.12 for runs saved with it. Record the policy with each run and pass it back
+when the run resumes.
+
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing and
 [SECURITY.md](SECURITY.md) to report a vulnerability privately. Release preparation,
 GitHub settings and PyPI setup are documented in [docs/releasing.md](docs/releasing.md).

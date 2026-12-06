@@ -119,3 +119,22 @@ has its own assessment attempt, including candidates with identical content.
 Resuming an interrupted retry can reuse its saved response. Triage
 requires the user's decision and current version, just as with the CLI. Inspect
 `status`, coverage, stage failures and usage in returned dictionaries.
+
+## Assessment contract for hosts with their own jobs
+
+A host that runs its own jobs, budgets and storage can import
+`mortis_engine.review.assessment_policy` instead of copying Engine prompts. It has no I/O.
+
+```python
+from mortis_engine.review import assessment_policy as ap
+
+version = ap.ASSESSMENT_POLICY  # Save it with the run; pass the saved value on resume.
+text = ap.instructions(options, context, snapshot, version=version)
+# After a validated response, ask once more with text + suffix when a suffix is returned.
+suffix = ap.refutation(options, result, version=version)
+rule = ap.review_rule(path, prompt_version="mortis-pr-prompt/v3")
+```
+
+`ap.check` rejects an unknown saved policy. `mortis-assessment/v1` keeps the
+evidence bar from before Engine 0.1.12 and never refutes. The module also exports
+`output_schema`, `validate_response`, `validate_result` and `exact_repeat`.

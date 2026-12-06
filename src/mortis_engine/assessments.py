@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .history import History, encode, private_directory
 from .llm_http import InferenceError
+from .review import assessment_policy, planning, source, source_lines, workflows
 from .review import context as review_context
-from .review import planning, source, source_lines, workflows
 from .review.service import credentials_for_history, effective_connection
 from .security_scans.payload import check_saved_sources
 from .workflow import Session
@@ -88,7 +88,8 @@ def pin_input(session, candidate_id, kind, candidate, context, options, task_key
     from .findings import snapshot
 
     if kind == "review":
-        options = {**options, "_evidence_policy": options.get("_evidence_policy", planning.EVIDENCE_POLICY)}
+        options = {**options, "_evidence_policy": options.get("_evidence_policy", planning.EVIDENCE_POLICY),
+                   "_assessment_policy": options.get("_assessment_policy", assessment_policy.ASSESSMENT_POLICY)}
     row = session.history.row(session.run_id)
     plan = json.loads(row["plan"])
     value = review_context.sanitize({"schema_version": INPUT_VERSION, "validator_version": 1,
@@ -247,7 +248,8 @@ def _finding(value, candidate_id, result):
 async def _execute(repository, repo, env, value, session):
     options = value["options"]
     if value["workflow_kind"] == "review":
-        options = {**options, "_evidence_policy": planning.saved_evidence_policy(options)}
+        options = {**options, "_evidence_policy": planning.saved_evidence_policy(options),
+                   "_assessment_policy": workflows.saved_assessment_policy(options)}
         report = {"base_sha": value["base_sha"], "head_sha": value["head_sha"]}
         with source_lines.use(options.get("_source_line_policy")):
             return await workflows._assess(repo, env, workflows._run(report, options, session), value["candidate"],
