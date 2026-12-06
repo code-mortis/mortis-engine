@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.14 - 2026-12-06
+
+- Anthropic and Bedrock Claude requests no longer send the JSON Schema keywords that Claude structured outputs reject: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `maxItems`, `uniqueItems` and `minItems` above 1. Each removed limit is added to the field description. Responses are still checked against the full schema. Before this change, structured requests with these keywords, such as reviews, failed with HTTP 400 on these connections. Other protocols send the schema unchanged.
+- When Anthropic rejects a response schema because its compiled grammar is too large, Mortis sends the request once more without the constraint and with the schema in the system prompt. The rejection occurs before generation, so no tokens are charged twice. The process remembers up to 256 such schemas and sends them unconstrained at once. Unconstrained output is still validated, but it can fail validation more often than constrained output.
+- Known schema rejections get the error codes `schema_too_large` and `schema_unsupported` with fixed messages, in place of `provider_error`. Provider error text is still not copied into errors.
+
 ## 0.1.13 - 2026-12-06
 
 - New public module `mortis_engine.review.assessment_policy` for hosts that run their own review jobs, such as the Code Mortis app. It returns the assessment instructions, the `low_noise` refutation request and the built-in review rule, and re-exports the response checks. It has no I/O. Policy `mortis-assessment/v2` is the 0.1.12 behavior. Policy `mortis-assessment/v1` is the evidence bar from before 0.1.12, without refutation.
