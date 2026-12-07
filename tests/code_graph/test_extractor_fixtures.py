@@ -184,6 +184,14 @@ def test_jsx_attribute_recovery_never_rewrites_code_past_the_attribute():
     assert result.files[0].status == "parsed" and any(item.name == "F" for item in result.symbols)
 
 
+def test_template_escape_recovery_keeps_line_breaks():
+    source = "type Id = `\\\n${string}`;\nexport function after() {}\n"
+    payload = request({"a.ts": source})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "parsed"
+    assert next(item for item in result.symbols if item.name == "after").start_line == 3
+
+
 def test_jsx_attribute_recovery_keeps_import_specifiers_after_mixed_quotes():
     source = "import a from \"./x=\"; import b from './&'; const el = <a title='A&B'/>; import c from \"./c\";"
     payload = request({"a.tsx": source})

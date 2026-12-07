@@ -168,7 +168,7 @@ def recover_grammar_gaps(root, source, masked, language):
             if node.text == b"type" and parent.type == "export_statement" and following is not None and following.type in {"*", "namespace_export"}:
                 mask(masked, node.start_byte, node.end_byte)
             elif parent.type == "template_literal_type" and set(kinds) == {"escape_sequence"}:
-                masked[node.start_byte:node.end_byte] = b"_" * (node.end_byte - node.start_byte)
+                masked[node.start_byte:node.end_byte] = bytes(char if char in {10, 13} else 95 for char in node.text)
             elif (parent.type in {"interface_body", "object_type", "class_body"} and kinds[1:] in (["?", ":"], [":"])
                   and not node.children[0].is_named):
                 masked[node.start_byte] = ord("_")  # keyword property name; property names are not facts
