@@ -99,7 +99,7 @@ LEXICAL_GAPS = (
     ({"typescript", "tsx"},
      rb"""\bextends\s++(?:[\w$.]++\s*+,\s*+)*+(import\s*+\(\s*+(?:"[^"\n]*+"|'[^'\n]*+')\s*+\)\s*+\.)(?=\s*+[A-Za-z_$])""",
      lambda match: (match.start(1), match.end(1), None)),
-    ({"cpp"}, rb"\bif\s++((?:!\s*+)?consteval)\b(?=\s*+\{)",
+    ({"cpp"}, rb"\bif\s++((?:![ \t]*+)?consteval)\b(?=\s*+\{)",  # same line, so no line break is replaced
      lambda match: (match.start(1), match.end(1), b"(1)".ljust(len(match[1])))),
     ({"java"}, rb"(?m)^import\s++module\s++[\w.]++\s*+;", lambda match: (match.start(), match.end(), None)),
 )

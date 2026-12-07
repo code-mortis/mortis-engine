@@ -252,6 +252,7 @@ def test_grammar_gap_recovery_parses_valid_syntax_and_keeps_facts(path, gap, sym
     ("a.rs", 'unsafe extern "C" { safe pub fn abs(x: i32) -> i32; }\nfn broken() {}'),
     ("a.rs", 'unsafe extern "C" { pub fn abs(x: i32) safe -> i32; }\nfn broken() {}'),
     ("a.cpp", "void broken(this) {}"),
+    ("a.cpp", "int broken() { if !\nconsteval { return 1; } return 0; }"),
     ("a.ts", "export default function (a: string): void ]]] ;\nfunction Broken() {}"),
     ("a.ts", "export default function ( import x from './hidden' ) ;\nfunction Broken() {}"),
     ("a.ts", "interface Broken<in in T> {}"),
