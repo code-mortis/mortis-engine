@@ -154,7 +154,8 @@ def test_jsx_ampersand_recovery_keeps_real_syntax_errors_partial(source):
 @pytest.mark.parametrize("markup", ['<Link to="/?a=1&b=2">café</Link>',
                                    '<Link to="/?review=running&review=queued&review=blocked" />',
                                    "<a title='A&B' data-x=\"1&2\">Limits & rules</a>",
-                                   '<a href="/?a=1&amp;b=2" title="&#38; &more">x</a>'])
+                                   '<a href="/?a=1&amp;b=2" title="&#38; &more">x</a>',
+                                   '<a title="A &" data-x="&">x</a>', "<a title='A&B {x}'>x</a>"])
 def test_jsx_attribute_ampersands_preserve_original_definition_ranges(extension, markup):
     source = f"export function Section() {{\r\n  return {markup};\r\n}}\r\n"
     payload = request({f"section.{extension}": source})
@@ -176,12 +177,85 @@ def test_jsx_attribute_ampersand_recovery_keeps_real_syntax_errors_partial(sourc
     assert not any(item.name == "Broken" for item in result.symbols)
 
 
-@pytest.mark.parametrize("markup", ["<>café & té\r\n& more</>", '<a title="A &">x</a>',
-                                    "<a title='A&B {x}'>x</a>"])
-def test_ambiguous_jsx_recovery_keeps_parser_warning(markup):
-    payload = request({"section.tsx": f"function Section() {{ return {markup}; }}"})
+def test_jsx_attribute_recovery_never_rewrites_code_past_the_attribute():
+    source = 'function F(){ return <p>a = "b & c</p>; } const ok = x && y; const s = "z";'
+    payload = request({"a.jsx": source})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "parsed" and any(item.name == "F" for item in result.symbols)
+
+
+def test_ambiguous_jsx_recovery_keeps_parser_warning():
+    payload = request({"section.tsx": "function Section() { return <>café & té\r\n& more</>; }"})
     result = validate_result(payload, extract(payload))
     assert result.files[0].status == "partial" and result.files[0].reason == "syntax_error"
+
+
+# Valid syntax that the pinned grammars reject: each case must parse and keep its own facts.
+@pytest.mark.parametrize(("path", "gap", "symbols", "imports"), [
+    ("a.ts", 'export type * from "./types";', set(), {"./types"}),
+    ("a.ts", 'export type * as ns from "./types";', set(), {"./types"}),
+    ("a.ts", "export default function (a: string): void;\nexport default function (a: any) {}", set(), set()),
+    ("a.ts", 'export interface Base extends Other, import("./x").B { m(): void }', {"Base"}, set()),
+    ("a.ts", 'declare module "m" {\n  export interface T {}\n  global {\n    function g(): void;\n  }\n}', {"T"}, set()),
+    ("a.ts", 'declare module "m" {\n  global {\n    var x: number;\n  }\n}', set(), set()),
+    ("a.ts", "export type Id<X extends string> = `\\0${X}\\\\${string}`;", {"Id"}, set()),
+    ("a.tsx", "export interface Z<\n  /** c */\n  out O = unknown,\n  in out I extends O = O,\n> { m(): O }", {"Z"}, set()),
+    ("a.ts", "export interface N { abstract?: boolean; declare: string }", {"N"}, set()),
+    ("a.js", "export class Ctl {\n  #abort\n\n  [k] = null\n  run() {}\n}", {"Ctl", "run"}, set()),
+    ("a.ts", "export interface A<out> { x: out }\nexport interface B<out T> { y: T }", {"A", "B"}, set()),
+    ("a.js", 'const _null = 1;\nexport { _null as null };\nexport { a as default } from "./b";', set(), {"./b"}),
+    ("a.py", "lazy import json\nlazy from .b import c", set(), {"json", ".b"}),
+    ("a.py", "def gen[T = int, *Ts = *tuple[int], **P = [int]](x: T) -> T:\n    return x\nclass Box[T = int]:\n    pass",
+     {"gen", "Box"}, set()),
+    ("a.c", "int f(void) { auto y = 1; return y; }", {"f"}, set()),
+    ("a.cpp", "struct S { void f(this S& self) {} };\nint g() { if consteval { return 1; } if !consteval { return 2; } return 0; }",
+     {"S", "f", "g"}, set()),
+    ("a.rs", 'unsafe extern "C" {\n    pub safe fn abs(x: i32) -> i32;\n    safe static X: i32;\n}', set(), set()),
+    ("Main.java", "import module java.base;\nimport java.util.List;\npublic class Main {}", {"Main"}, {"import java.util.List;"}),
+])
+def test_grammar_gap_recovery_parses_valid_syntax_and_keeps_facts(path, gap, symbols, imports):
+    comment = "#" if path.endswith(".py") else "//"
+    source = f"{comment} café\r\n{gap}\r\n"
+    payload = request({path: source})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "parsed" and result.files[0].diagnostic is None
+    assert symbols <= {item.name for item in result.symbols}
+    assert {item.specifier for item in result.imports} == imports
+
+
+@pytest.mark.parametrize(("path", "source"), [
+    ("a.py", "lazy import json\ndef broken(:\n    pass"),
+    ("a.py", "def broken[T = ](x):\n    pass"),
+    ("a.ts", "interface Broken<out O O2> {}"),
+    ("a.ts", 'export type * from "./types";\nconst broken = ;'),
+    ("a.tsx", 'function Broken() { return <a title="A&B" x={ & }>x</a>; }'),
+    ("a.cpp", "int broken() { if consteval return 1; }"),
+    ("a.c", "int broken(void) { auto = 1; }"),
+    ("Main.java", "import module java.base\npublic class Broken {}"),
+    ("a.ts", 'f(a, import("x").);\nfunction Broken() {}'),
+    ("a.ts", "function Broken<in T>(x: T) {}"),
+    ("a.ts", "function Broken() { global { var x = 1 } }"),
+    ("a.ts", "interface Broken { abstract?: }"),
+    ("a.ts", "type Broken = `\\0${`;"),
+    ("a.ts", "export default function (: void;\nfunction Broken() {}"),
+    ("a.js", "export { a as null null };\nfunction Broken() {}"),
+    ("a.js", "class Broken {\n  #abort\n  [k] = \n}"),
+    ("a.py", "lazy from os import *\ndef broken(): pass"),
+    ("a.rs", 'extern "C" { safe fn abs(x: i32) -> i32; }\nfn broken() {}'),
+    ("a.rs", 'unsafe extern "C" { safe pub fn abs(x: i32) -> i32; }\nfn broken() {}'),
+    ("a.rs", 'unsafe extern "C" { pub fn abs(x: i32) safe -> i32; }\nfn broken() {}'),
+    ("a.cpp", "void broken(this) {}"),
+])
+def test_grammar_gap_recovery_keeps_real_syntax_errors_partial(path, source):
+    payload = request({path: source})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "partial" and result.files[0].reason == "syntax_error"
+
+
+def test_grammar_gap_recovery_handles_an_error_root():
+    payload = request({"a.tsx": 'a="&' * 10})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "partial"
 
 
 @pytest.mark.parametrize("extension", ["ts", "tsx"])
