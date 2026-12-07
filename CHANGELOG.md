@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Code graph extraction now reads a bare `&` in a quoted JSX attribute, for example `<Link to="/?a=1&b=2">`, in `.jsx` and `.tsx` files. Before, the file was reported as partly parsed with a syntax error at the `&`. A bare `&` just before the closing quote, or followed by braces in the same attribute, can still leave the file partly parsed. The extractor version is now `tree-sitter/0.27.0-mortis/11`. Run `mortis graph build` again to create parser image `mortis-engine-parser:0.1.5`; saved reviews keep their retained graph context.
+
 ## 0.1.16 - 2026-12-07
 
 - `--second-pass=candidates`, or `[review].second_pass = "candidates"`, limits the optional second discovery pass to units whose first pass nominated a candidate. The bare `--second-pass` and `second_pass = true` still revisit every validated unit. The report adds `second_pass.selection` only for the new selection.

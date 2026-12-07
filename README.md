@@ -457,7 +457,7 @@ mortis review --base main --graph
 
 Docker builds a separate parser image with the pinned grammars. After an upgrade
 that changes the parser image, rerun `mortis graph build` before using `--graph`.
-The current image, `mortis-engine-parser:0.1.4`, uses Python 3.15, Tree-sitter 0.27
+The current image, `mortis-engine-parser:0.1.5`, uses Python 3.15, Tree-sitter 0.27
 and resolves absolute Python imports of unique local modules. During review the
 parser receives bounded file contents at one revision. It runs without network or
 host mounts. A review can continue using available graph facts and its normal

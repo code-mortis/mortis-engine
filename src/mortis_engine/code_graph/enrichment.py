@@ -16,6 +16,7 @@ from .contracts import (
     LEGACY_EXTRACTOR_VERSION,
     MAX_TREE_ENTRIES,
     OLDER_EXTRACTOR_VERSION,
+    OLDEST_EXTRACTOR_VERSION,
     PREVIOUS_EXTRACTOR_VERSION,
     CodeGraphLimits,
     CodeGraphRequest,
@@ -82,6 +83,8 @@ def _request(repo, env, plan, options, credentials, stopped, *, image, legacy):
         version = PREVIOUS_EXTRACTOR_VERSION
     elif image == transport.OLDER_IMAGE:
         version = OLDER_EXTRACTOR_VERSION
+    elif image == transport.OLDEST_IMAGE:
+        version = OLDEST_EXTRACTOR_VERSION
     elif legacy or image == transport.LEGACY_IMAGE:
         version = LEGACY_EXTRACTOR_VERSION
     return CodeGraphRequest(repository_id=1, commit_sha=plan.head_sha, extractor_version=version,

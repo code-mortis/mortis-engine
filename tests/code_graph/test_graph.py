@@ -16,6 +16,7 @@ from mortis_engine.code_graph.contracts import (
     EXTRACTOR_VERSION,
     LEGACY_EXTRACTOR_VERSION,
     OLDER_EXTRACTOR_VERSION,
+    OLDEST_EXTRACTOR_VERSION,
     PREVIOUS_EXTRACTOR_VERSION,
     CodeGraphRequest,
     CodeGraphResult,
@@ -106,6 +107,7 @@ def test_validator_rejects_facts_without_validated_source(status, fact):
     (True, EXTRACTOR_VERSION),
     ({"image": transport.PREVIOUS_IMAGE}, PREVIOUS_EXTRACTOR_VERSION),
     ({"image": transport.OLDER_IMAGE}, OLDER_EXTRACTOR_VERSION),
+    ({"image": transport.OLDEST_IMAGE}, OLDEST_EXTRACTOR_VERSION),
     ({"image": transport.LEGACY_IMAGE}, LEGACY_EXTRACTOR_VERSION),
     ({"image": transport.APP_IMAGE}, APP_EXTRACTOR_VERSION),
 ])
@@ -355,8 +357,9 @@ def test_graph_extra_matches_parser_image_requirements():
 
 
 @pytest.mark.parametrize(("version", "target"), [
-    (EXTRACTOR_VERSION, "pkg/dep.py"), (PREVIOUS_EXTRACTOR_VERSION, None), (APP_EXTRACTOR_VERSION, None)])
-def test_absolute_python_import_resolution_is_limited_to_current_extractor(version, target):
+    (EXTRACTOR_VERSION, "pkg/dep.py"), (PREVIOUS_EXTRACTOR_VERSION, "pkg/dep.py"), (OLDER_EXTRACTOR_VERSION, None),
+    (APP_EXTRACTOR_VERSION, None)])
+def test_absolute_python_import_resolution_starts_with_extractor_10(version, target):
     body, dependency = b"import pkg.dep\n", b""
     request = request_fixture(extra_files=(("main.py", body), ("pkg/__init__.py", b""), ("pkg/dep.py", dependency)))
     request = request.model_copy(update={"extractor_version": version})

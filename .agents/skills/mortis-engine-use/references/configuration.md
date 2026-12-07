@@ -154,7 +154,7 @@ enable it or increase limits as an implicit recovery step.
 
 Docker is optional for review graph context; Trivy is required for scans.
 `mortis graph build` builds the pinned parser image and can download build
-dependencies. The image (currently `mortis-engine-parser:0.1.4`) bundles the
+dependencies. The image (currently `mortis-engine-parser:0.1.5`) bundles the
 file policy. After an upgrade that changes the image or the file policy, as in
 Engine 0.1.11, rerun the build before using graph context. A stale image leaves
 graph context unavailable when a review contains a newly eligible file.
