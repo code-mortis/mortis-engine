@@ -17,8 +17,27 @@ from .test_workflows import Session, candidate, decision, report, selected
                                   "retry.test.ts", "src/test/java/RetryTest.java", "tests/retry.t.sol"])
 def test_test_evidence_does_not_add_review_targets(path):
     rules = {"layers": [{"include": [], "exclude": []}]}
-    assert not planning.allowed_path(path, {}, rules)
-    assert planning.allowed_path(path, {}, rules, supporting_evidence=True)
+    legacy = {"_test_target_policy": None}
+    assert not planning.allowed_path(path, legacy, rules)
+    assert planning.allowed_path(path, legacy, rules, supporting_evidence=True)
+    assert planning.allowed_path(path, {}, rules)
+
+
+@pytest.mark.parametrize("path,reason", [
+    ("test_x.py", None), ("x.test.ts", None), ("__tests__/x.ts", None),
+    ("fixtures/x.py", "default_directory"), ("x.snap", "unsupported_source"),
+    ("app.generated.py", "default_pattern"),
+])
+def test_current_policy_reviews_tests_but_keeps_other_default_exclusions(path, reason):
+    rules = {"layers": [{"include": [], "exclude": []}]}
+    assert planning.exclusion_reason(path, {}, rules) == reason
+    assert planning.exclusion_reason(path, {"_test_target_policy": planning.TEST_TARGET_POLICY}, rules) == reason
+
+
+def test_saved_test_target_policy_rejects_unknown_version():
+    rules = {"layers": [{"include": [], "exclude": []}]}
+    with pytest.raises(ValueError, match="test target policy"):
+        planning.exclusion_reason("test_x.py", {"_test_target_policy": "unsupported/v99"}, rules)
 
 
 @pytest.mark.parametrize("path", [".env.test.py", "tests/test_credentials.py", ".agents/test_retry.py",
@@ -127,7 +146,8 @@ def test_evidence_rename_checks_both_endpoints(repo, old, new, options, permitte
         assert allowed == (paths if permitted else set())
         assert verification.review_paths(isolated, env, base, head, paths, options, lambda: False,
                                           supporting_evidence=True) == allowed
-        assert not verification.review_paths(isolated, env, base, head, paths, options, lambda: False)
+        assert not verification.review_paths(isolated, env, base, head, paths,
+                                              {**options, "_test_target_policy": None}, lambda: False)
 
 
 @pytest.mark.parametrize("kind", ["symlink", "binary"])
@@ -151,7 +171,11 @@ def test_test_evidence_requires_regular_utf8_git_blobs(repo, kind):
     (".env", {}, "mandatory_exclusion"),
     ("app.py", {"exclusions": "app.py"}, "configured_exclusion"),
     ("app.py", {"rules": {"exclude": ["app.py"]}}, "rule_exclusion"),
-    ("test_retry.py", {}, "default_test"),
+    ("test_retry.py", {"_test_target_policy": None}, "default_test"),
+    ("test_retry.py", {}, None),
+    ("tests/test_retry.py", {"exclusions": "tests/**\n**/*.test.ts"}, "configured_exclusion"),
+    ("retry.test.ts", {"exclusions": "tests/**\n**/*.test.ts"}, "configured_exclusion"),
+    ("test_retry.py", {"rules": {"exclude": ["**/test_*.py"]}}, "rule_exclusion"),
     ("fixtures/retry.py", {}, "default_directory"),
     ("app.generated.py", {}, "default_pattern"),
     ("app.unknown", {}, "unsupported_source"),

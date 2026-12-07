@@ -269,8 +269,23 @@ Review flags also include `--assessment-token-budget`, `--verification-token-bud
 
 Mortis assesses candidates before reporting confirmed findings and generates a summary of the reviewed changes. The JSON report retains rejected and uncertain candidates. With `auto_resolve = true`, later reviews of the same scope check earlier open findings against both revisions. A verified fix can update the current local status. Earlier reports remain available by ID.
 
-Default-omitted tests may be read as pinned supporting evidence without becoming review
-targets. Explicit exclusions and protected paths still apply. Tests are never executed:
+Reviews include test files as targets by default, for example `test_*.py`, `*.test.ts`
+and files under `__tests__/`. A PR that changes tests therefore uses more tokens.
+Fixtures, snapshots, `testdata` and generated files stay excluded. To exclude tests
+again, add their globs to `[review].exclusions` on the base branch:
+
+```toml
+[review]
+exclusions = """
+tests/**
+**/test_*.py
+**/*.test.ts
+"""
+```
+
+A test that you exclude this way is also not read as supporting evidence. Explicit
+exclusions and protected paths still apply. A run started before this default keeps its saved plan on
+`--resume`. Tests are never executed:
 only their supplied inputs and assertions can support or refute a claim. Assessment
 can request bounded merge-base evidence to distinguish an existing defect from one
 introduced or activated by the change. Full-tree reviews continue to evaluate defects

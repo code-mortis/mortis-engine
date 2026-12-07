@@ -60,6 +60,8 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
             if kind == "verify":
                 options["_evidence_policy"] = planning.saved_evidence_policy(saved) if saved else planning.EVIDENCE_POLICY
                 planning.supports_test_evidence(options)
+                # Verification admits tests only through its pinned evidence policy.
+                options["_test_target_policy"] = None
                 if saved and "evidence_policy" not in saved:
                     options["_unmarked_verification_policy"] = True
             settings.apply_overrides(options, overrides, scan=kind == "scan")

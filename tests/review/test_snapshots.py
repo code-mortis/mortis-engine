@@ -13,7 +13,8 @@ def contents(value, path):
 
 
 def supporting_sources(value, paths):
-    options = settings.load(value.repo, value.env, value.settings_sha)
+    # Legacy runs read tests only as supporting evidence; current runs also review them.
+    options = {**settings.load(value.repo, value.env, value.settings_sha), "_test_target_policy": None}
     plan = planning.plan_review(value.repo, value.env, value.base_sha, value.head_sha, value.merge_base,
                                 options, lambda: False)
     calls = [ToolCall(id=str(index), name="read_source", arguments={"path": path, "start_line": 1, "end_line": 1})
@@ -50,7 +51,8 @@ def test_supporting_tests_read_the_selected_snapshot_without_becoming_targets(re
     if mode == "worktree":
         result = preview.preview_local(repo)
         exclusions = {row["path"]: row["reason"] for row in result["excluded_files"]}
-        assert all(exclusions[name] == "default_test" for name in (path, untracked, "tests/test_unchanged.py"))
+        assert {path, untracked} <= {row["path"] for row in result["selected_files"]}
+        assert not {path, untracked, "tests/test_unchanged.py"} & set(exclusions)
 
 
 @pytest.mark.parametrize("old,new,configuration,permitted", [

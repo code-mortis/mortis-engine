@@ -89,6 +89,7 @@ def pin_input(session, candidate_id, kind, candidate, context, options, task_key
 
     if kind == "review":
         options = {**options, "_evidence_policy": options.get("_evidence_policy", planning.EVIDENCE_POLICY),
+                   "_test_target_policy": options.get("_test_target_policy", planning.TEST_TARGET_POLICY),
                    "_assessment_policy": options.get("_assessment_policy", assessment_policy.ASSESSMENT_POLICY)}
     row = session.history.row(session.run_id)
     plan = json.loads(row["plan"])
@@ -249,6 +250,7 @@ async def _execute(repository, repo, env, value, session):
     options = value["options"]
     if value["workflow_kind"] == "review":
         options = {**options, "_evidence_policy": planning.saved_evidence_policy(options),
+                   "_test_target_policy": options.get("_test_target_policy"),
                    "_assessment_policy": workflows.saved_assessment_policy(options)}
         report = {"base_sha": value["base_sha"], "head_sha": value["head_sha"]}
         with source_lines.use(options.get("_source_line_policy")):

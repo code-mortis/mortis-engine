@@ -15,6 +15,8 @@ AFFECTED_CALLER_POLICY = affected_callers.POLICY
 RULES_VERSION = "mortis-rules/v1"
 FULL_TREE_SOURCE_POLICY = "source-only/v1"
 EVIDENCE_POLICY = "supporting-tests/v1"
+# Runs without this saved marker keep default test omissions for their review targets.
+TEST_TARGET_POLICY = "review-tests/v1"
 # Language admission is independent of the optional structural graph's parsers.
 CODE_SUFFIXES = set((
     "java kt kts scala groovy py pyi js jsx ts tsx mjs cjs c h cpp cc cxx hpp hxx cs vb fs fsi fsx "
@@ -202,7 +204,7 @@ def load_rules(repo, env, base_sha, options, stopped):
 
 
 def exclusion_reason(path, options, rules, *, supporting_evidence=False):
-    """Explain target admission; evidence relaxes only default test omissions."""
+    """Explain target admission; evidence or the test target policy relaxes only default test omissions."""
     if file_policy.excluded(path):
         return "mandatory_exclusion"
     if file_policy.excluded(path, file_policy.policy(options)):
@@ -218,6 +220,7 @@ def exclusion_reason(path, options, rules, *, supporting_evidence=False):
     suffix = PurePosixPath(source_path).suffix.lstrip(".").lower()
     if (suffix or source_path != path) and suffix not in CODE_SUFFIXES:
         return "unsupported_source"
+    supporting_evidence = supporting_evidence or reviews_tests(options)
     directories = DEFAULT_DIRS - {"__tests__"} if supporting_evidence else DEFAULT_DIRS
     if any(part.lower() in directories for part in PurePosixPath(path).parts):
         return "default_directory"
@@ -247,6 +250,13 @@ def supports_test_evidence(options):
     if policy not in {None, EVIDENCE_POLICY}:
         raise ValueError("The saved evidence policy is unsupported.")
     return policy == EVIDENCE_POLICY
+
+
+def reviews_tests(options):
+    policy = options.get("_test_target_policy", TEST_TARGET_POLICY)
+    if policy not in {None, TEST_TARGET_POLICY}:
+        raise ValueError("The saved test target policy is unsupported.")
+    return policy == TEST_TARGET_POLICY
 
 
 def allowed_context(repo, env, base_sha, head_sha, paths, options, stopped, *, rules=None):

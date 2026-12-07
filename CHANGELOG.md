@@ -4,6 +4,7 @@
 
 - `--second-pass=candidates`, or `[review].second_pass = "candidates"`, limits the optional second discovery pass to units whose first pass nominated a candidate. The bare `--second-pass` and `second_pass = true` still revisit every validated unit. The report adds `second_pass.selection` only for the new selection.
 - When a discovery request for several units, in the first or the second pass, still fails validation after its one repair, Mortis now sends one narrowed request for each unit instead of failing all of them as `invalid_result`. The invalid draft is not carried over, and no request is sent when the consumption of the failed answer is unknown.
+- Reviews now include test files as review targets by default, for example `test_*.py`, `*.test.ts` and files under `__tests__/`. Before, they were excluded with the reason `default_test`. A review of a PR that changes tests therefore uses more tokens. Fixtures, snapshots, `testdata` and generated files stay excluded. To exclude tests again, add their globs to `[review].exclusions` (or `[review.rules].exclude`) on the base branch, for example `exclusions = "tests/**, **/test_*.py, **/*.test.ts"`. Tests excluded this way are also no longer read as supporting evidence. A run started before the upgrade keeps its saved plan on `--resume`. Tests are still never executed.
 
 ## 0.1.15 - 2026-12-06
 
