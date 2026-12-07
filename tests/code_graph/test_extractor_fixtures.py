@@ -226,7 +226,8 @@ def test_ambiguous_jsx_recovery_keeps_parser_warning():
     ("a.cpp", "struct S { void f(this S& self) {} };\nint g() { if consteval { return 1; } if !consteval { return 2; } return 0; }",
      {"S", "f", "g"}, set()),
     ("a.rs", 'unsafe extern "C" {\n    pub safe fn abs(x: i32) -> i32;\n    safe static X: i32;\n}', set(), set()),
-    ("Main.java", "import module java.base;\nimport java.util.List;\npublic class Main {}", {"Main"}, {"import java.util.List;"}),
+    ("Main.java", "import module java.base;\nimport java.util.List;\npublic class Main {}", {"Main"},
+     {"import module java.base;", "import java.util.List;"}),
 ])
 def test_grammar_gap_recovery_parses_valid_syntax_and_keeps_facts(path, gap, symbols, imports):
     comment = "#" if path.endswith(".py") else "//"

@@ -101,7 +101,8 @@ LEXICAL_GAPS = (
      lambda match: (match.start(1), match.end(1), None)),
     ({"cpp"}, rb"\bif\s++((?:![ \t]*+)?consteval)\b(?=\s*+\{)",  # same line, so no line break is replaced
      lambda match: (match.start(1), match.end(1), b"(1)".ljust(len(match[1])))),
-    ({"java"}, rb"(?m)^import\s++module\s++[\w.]++\s*+;", lambda match: (match.start(), match.end(), None)),
+    # Only `module` is masked, so the import keeps its fact; its text comes from the original bytes.
+    ({"java"}, rb"(?m)^import\s++(module)\s++[\w.]++\s*+;", lambda match: (match.start(1), match.end(1), None)),
 )
 
 
@@ -276,7 +277,7 @@ def parse_diagnostic(root, language=None):
     return None
 
 
-def _extract_facts(path, root, config, symbols, imports):
+def _extract_facts(path, root, config, symbols, imports, source):
     language, definitions, calls, import_kinds = config
     initializer = module_initializer(root, language)
     count = 0
@@ -312,7 +313,8 @@ def _extract_facts(path, root, config, symbols, imports):
                 continue
             sites = [(node, specifier)]
         for site, specifier in sites:
-            text = (specifier or site).text.decode()
+            literal = specifier or site
+            text = source[literal.start_byte:literal.end_byte].decode()
             if language in {"javascript", "typescript", "tsx", "go"} and specifier is not None:
                 # Keep the literal as unresolved evidence when its module name is empty.
                 text = text[1:-1] or text
@@ -351,7 +353,7 @@ def extract(request: CodeGraphRequest) -> CodeGraphResult:
         diagnostic = parse_diagnostic(root, language) if root.has_error else None
         symbol_start, import_start = len(symbols), len(imports)
         try:
-            count = _extract_facts(item.path, root, config, symbols, imports)
+            count = _extract_facts(item.path, root, config, symbols, imports, source)
         except ValidationError:
             del symbols[symbol_start:]
             del imports[import_start:]
