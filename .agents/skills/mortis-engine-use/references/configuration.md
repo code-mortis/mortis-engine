@@ -70,6 +70,7 @@ requested overrides; do not commit configuration just to run an analysis.
 Reviews include test files as targets by default. Fixtures, snapshots, `testdata`
 and generated files stay excluded. To exclude tests, add their globs to
 `[review].exclusions`, for example `exclusions = "tests/**, **/test_*.py"`.
+Tests excluded this way are also not read as supporting evidence.
 A resumed review keeps the test selection it started with. Tests are never executed.
 
 `[review].review_sensitivity` is `low_noise`, `balanced` (default) or `broad`.
@@ -165,6 +166,9 @@ credentials or Docker-socket access on the parser container.
 Graph flags require `--graph`: `--graph-max-files`, `--graph-max-file-bytes`,
 `--graph-max-source-bytes`. Their positive bounds cannot be unlimited; inspect
 help/README before overriding. Persistent graph queries belong to the app.
+The graph limits count eligible source of the whole repository, including tests.
+Above a limit, graph context is unavailable for that review and the review
+continues without it; raise the limits or exclude tests.
 
 Only after the user confirms rotation/revocation of a reported secret, add
 `--acknowledge-rotation FINDING_ID` to a new scan of the same scope. Removing a

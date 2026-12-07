@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.1.16 - 2026-12-07
+
 - `--second-pass=candidates`, or `[review].second_pass = "candidates"`, limits the optional second discovery pass to units whose first pass nominated a candidate. The bare `--second-pass` and `second_pass = true` still revisit every validated unit. The report adds `second_pass.selection` only for the new selection.
 - When a discovery request for several units, in the first or the second pass, still fails validation after its one repair, Mortis now sends one narrowed request for each unit instead of failing all of them as `invalid_result`. The invalid draft is not carried over, and no request is sent when the consumption of the failed answer is unknown.
 - Reviews now include test files as review targets by default, for example `test_*.py`, `*.test.ts` and files under `__tests__/`. Before, they were excluded with the reason `default_test`. A review of a PR that changes tests therefore uses more tokens. Fixtures, snapshots, `testdata` and generated files stay excluded. To exclude tests again, add their globs to `[review].exclusions` (or `[review.rules].exclude`) on the base branch, for example `exclusions = "tests/**, **/test_*.py, **/*.test.ts"`. Tests excluded this way are also no longer read as supporting evidence. A run started before the upgrade keeps its saved plan on `--resume`. Tests are still never executed.
+- `mortis ask` and `mortis describe` also read test files now. `mortis verify` keeps the earlier rule: it reads tests only as supporting evidence.
+- New review plans record the test target policy, so the first incremental or unchanged-tree comparison after upgrading runs in full.
+- Code graph context (`--graph`) now also admits test files. The graph reads the whole repository, so a repository with many tests can exceed the default graph limits of 1,000 files or 8 MB of source. Graph context is then unavailable for that review, and the review continues without it. Raise `[review.code_graph_limits]` or exclude tests to keep graph context. The parser image does not need a rebuild.
+- On the 25-PR ReviewBench test set, `--second-pass` on the released 0.1.14 raised holdout grounded recall from 19.0% to 23.6% (41 to 51 of 216 golden issues) and grounded precision from 81.6% to 86.8%. On the dev set it used 6.40M tokens against about 3M for one pass. This is supporting evidence from one run per arm and an LLM judge. The `candidates` selection and the test file default have no live measurement yet. Details: [docs/second-pass.md](docs/second-pass.md#live-measurement).
 
 ## 0.1.15 - 2026-12-06
 

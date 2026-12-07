@@ -487,6 +487,10 @@ and 32 MiB total. All must be positive integers, and the individual file limit m
 within the total limit. These bounds cannot be made unlimited. Resume restores saved
 limits and rejects new overrides. Persistent graph storage and querying belong to the app.
 
+The limits count eligible source files of the whole repository, including test files.
+When the repository exceeds a limit, graph context is unavailable for that review and
+the review continues without it. Raise the limits, or exclude tests with `exclusions`.
+
 ## Connect interactively
 
 ```sh
