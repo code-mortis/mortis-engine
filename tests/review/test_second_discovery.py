@@ -215,3 +215,48 @@ def test_second_pass_unknown_dispatch_is_not_replayed_on_resume(monkeypatch):
     assert first[0] == "partial" and len(first[2]) == 1
     assert first[1]["summary"]["total_tokens"] is None
     assert session.usage()["reserved_tokens"] > 16384
+
+
+def test_candidates_mode_revisits_only_units_with_a_first_pass_candidate(monkeypatch):
+    assert RepoSettings(second_pass="candidates").second_pass == "candidates"
+    for value in (1, "all", "true"):
+        with pytest.raises(ValidationError):
+            RepoSettings(second_pass=value)
+    calls = []
+
+    async def send(connection, credentials, request, **kwargs):
+        payload = json.loads(request.messages[0].content)
+        calls.append(payload)
+        response = final(request)
+        if payload["assigned_units"][0]["path"] == "app0.py" and payload.get("discovery_pass") != 2:
+            response.output["findings"] = [draft_finding(request)]
+        return response
+
+    monkeypatch.setattr(gateway, "send", send)
+    status, raw, candidates = engine.run(None, {}, plan(2), CONNECTION, {**OPTIONS, "second_pass": "candidates"}, {})
+    assert status == "completed" and len(candidates) == 1
+    second = [payload for payload in calls if payload.get("discovery_pass") == 2]
+    assert [unit["path"] for payload in second for unit in payload["assigned_units"]] == ["app0.py"]
+    assert raw["second_pass"] == {"status": "completed", "added_candidates": 0, "selection": "candidates",
+                                  "units": raw["second_pass"]["units"]}
+    assert {unit["path"] for unit in raw["second_pass"]["units"]} == {"app0.py"}
+    assert len(raw["manifest"]["coverage"]["completed"]) == 2
+
+    calls.clear()
+    status, raw, _ = engine.run(None, {}, plan(2), CONNECTION, {**OPTIONS, "second_pass": True}, {})
+    assert sum(payload.get("discovery_pass") == 2 for payload in calls) == 2 and "selection" not in raw["second_pass"]
+
+
+def test_cli_flag_keeps_its_bare_form_and_accepts_the_candidates_selection():
+    import argparse
+
+    from mortis_engine.cli import review
+
+    parser = argparse.ArgumentParser()
+    review.add_parser(parser.add_subparsers())
+    assert parser.parse_args(["review"]).second_pass is None
+    assert parser.parse_args(["review", "--second-pass"]).second_pass == "all"
+    assert parser.parse_args(["review", "--second-pass", "--head", "x"]).second_pass == "all"
+    assert parser.parse_args(["review", "--second-pass=candidates"]).second_pass == "candidates"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["review", "--second-pass=other"])

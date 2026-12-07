@@ -122,6 +122,16 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     raise
                 except ValueError as exc:
                     if recovered or (not response.tool_calls and repairs >= 1) or rounds >= engine.ROUNDS[batch.options["effort"]]:
+                        if (batch.options.get("_validation_recovery_policy", engine.VALIDATION_RECOVERY_POLICY)
+                                and not recovered and not response.tool_calls and len(batch.units) > 1
+                                and response.usage.total_tokens is not None and not cancelled()):
+                            # One unit's invalid result must not fail its batch neighbours: each unit gets
+                            # one narrowed request under a new task key; the invalid draft is not carried over.
+                            plain = engine._next_request(batch, supporting, notices, remaining_source_rounds=0,
+                                allow_source_reads=False, repair=False, validation=None,
+                                candidate_draft=None) if supporting else batch.request
+                            return engine._recovery_batches(batch, plain.model_copy(update={"session_id": session_id}),
+                                sources, batch.key, cause="did not pass validation", widen_output=False)
                         fail(batch, "invalid_result")
                         return
                     feedback = engine._validation_feedback(exc)
@@ -192,11 +202,12 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
             await run_batches(prepared, client)
             if options.get("second_pass") and not plan.limit_reason:
                 first_outcomes = outcomes
-                second_batches = engine.second_pass_batches(prepared, first_outcomes)
+                second_batches = engine.second_pass_batches(prepared, first_outcomes, options["second_pass"])
                 outcomes, discovery_pass = {}, 2
                 await run_batches(second_batches, client)
                 second_pass = {"status": "completed" if second_batches else "skipped", "units": [],
-                               "added_candidates": 0}
+                               "added_candidates": 0,
+                               **({"selection": "candidates"} if options["second_pass"] == "candidates" else {})}
                 for batch in second_batches:
                     for unit in batch.units:
                         outcome = outcomes.get(unit.key, {"status": "failed", "error": "incomplete_analysis"})

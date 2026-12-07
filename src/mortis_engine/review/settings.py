@@ -3,7 +3,7 @@
 import tomllib
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, field_validator
 
 from mortis_engine.code_graph.contracts import CodeGraphLimits
 from mortis_engine.review import file_policy, planning, source
@@ -35,7 +35,8 @@ class RepoSettings(RunLimits):
     automatic: bool = True
     include_bot_prs: bool = False
     auto_resolve: bool = False
-    second_pass: bool = Field(default=False, strict=True)
+    # "candidates" limits the second pass to units whose first pass nominated a candidate.
+    second_pass: StrictBool | Literal["candidates"] = False
     incremental: bool = Field(default=False, strict=True)
     skip_unchanged: bool = Field(default=False, strict=True)
     model: str = Field(default="", max_length=150)

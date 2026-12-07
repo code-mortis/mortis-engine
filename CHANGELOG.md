@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `--second-pass=candidates`, or `[review].second_pass = "candidates"`, limits the optional second discovery pass to units whose first pass nominated a candidate. The bare `--second-pass` and `second_pass = true` still revisit every validated unit. The report adds `second_pass.selection` only for the new selection.
+- When a discovery request for several units, in the first or the second pass, still fails validation after its one repair, Mortis now sends one narrowed request for each unit instead of failing all of them as `invalid_result`. The invalid draft is not carried over, and no request is sent when the consumption of the failed answer is unknown.
+
 ## 0.1.15 - 2026-12-06
 
 - Fixes Anthropic answers that were sent without the schema constraint after a `schema_too_large` rejection. In live tests with Claude Haiku 5.5, about a quarter of these answers put prose before the JSON object, so the result failed as `malformed_response`. The fallback instruction now asks for only one JSON object, from `{` to `}`. If an answer still has prose or a Markdown fence before the object, Mortis takes the object that starts a line and runs to the end of the answer, and checks it against the full schema. Constrained answers are parsed strictly, as before.

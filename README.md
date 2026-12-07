@@ -290,7 +290,8 @@ See [symbol search limits](docs/review-improvements/3-symbol-search.md).
 
 The optional `--second-pass` experiment searches for additional candidates through the
 same analysis budget and normal assessment. It is disabled by default and can also be
-configured with `[review].second_pass = true`; resume retains the saved choice. A failed
+configured with `[review].second_pass = true`; resume retains the saved choice.
+`--second-pass=candidates` revisits only units whose first pass nominated a candidate. A failed
 second pass preserves validated first-pass results and reports incomplete analysis.
 See [the experiment](docs/second-pass.md) for limits and a live measurement. The offline replay suite and
 recorded results are in the companion `mortis-benchmarks` project.

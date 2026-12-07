@@ -25,6 +25,7 @@ SCHEMA_VERSION = "mortis-pr-result/v1"
 SOURCE_TOOL_POLICY = "bounded-search/v3"
 SOURCE_CODE_POLICY = "selected-lines/v1"
 DISCOVERY_RESULT_POLICY = "discovery-results/v1"
+VALIDATION_RECOVERY_POLICY = "split-units/v1"  # absent in plans saved before the split existed
 MAX_READ_BYTES = 64 * 1024
 MAX_REPAIR_DRAFT_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 20_000_000
@@ -629,7 +630,8 @@ def _next_request(batch, sources, notices, *, remaining_source_rounds, allow_sou
         "tools": batch.request.tools if allow_source_reads else []})
 
 
-def _recovery_batches(batch, request, sources, parent_key, *, recovery_policy="split-units/v2"):
+def _recovery_batches(batch, request, sources, parent_key, *, recovery_policy="split-units/v2",
+                      cause="exceeded its output allowance", widen_output=True):
     """Narrow output responsibility while retaining every supplied source, diff and rule."""
     original = json.loads(request.messages[0].content)
     recovered = []
@@ -649,11 +651,11 @@ def _recovery_batches(batch, request, sources, parent_key, *, recovery_policy="s
             messages.append(Message(role="user", content=json.dumps(context_payload, ensure_ascii=False)))
         narrowed = request.model_copy(update={"messages": messages, "tools": [],
             "max_output_tokens": (request.max_output_tokens if recovery_policy == "split-units/v1"
-                                  or batch.options.get("max_output_tokens") is not None
+                                  or not widen_output or batch.options.get("max_output_tokens") is not None
                                   else min(32768, request.max_output_tokens * 2)),
             "output_schema": output_schema(key, [unit], source_code_policy=batch.source_code_policy),
             "instructions": request.instructions + (
-                " The combined response exceeded its output allowance. Complete only this assigned unit; "
+                f" The combined response {cause}. Complete only this assigned unit; "
                 "context_units retain the other units' source, diffs and rules as supporting evidence. "
                 "Return the final structured result without further source reads."
             )})
@@ -661,11 +663,12 @@ def _recovery_batches(batch, request, sources, parent_key, *, recovery_policy="s
     return recovered
 
 
-def second_pass_batches(prepared, outcomes):
+def second_pass_batches(prepared, outcomes, mode=True):
     """Discover additional candidates only in units with validated first-pass coverage."""
     batches = []
     for batch in prepared:
-        units = [unit for unit in batch.units if outcomes.get(unit.key, {}).get("status") == "completed"]
+        units = [unit for unit in batch.units if outcomes.get(unit.key, {}).get("status") == "completed"
+                 and (mode != "candidates" or outcomes[unit.key].get("comments"))]
         if not units:
             continue
         keys = {unit.key for unit in units}

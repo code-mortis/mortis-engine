@@ -123,6 +123,10 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_discovery_result_policy"] = saved.get("discovery_result_policy") if saved else engine.DISCOVERY_RESULT_POLICY
             if options["_discovery_result_policy"] not in {None, engine.DISCOVERY_RESULT_POLICY}:
                 raise ValueError("The saved discovery result policy is unsupported.")
+            options["_validation_recovery_policy"] = (saved.get("validation_recovery_policy") if saved
+                                                      else engine.VALIDATION_RECOVERY_POLICY)
+            if options["_validation_recovery_policy"] not in {None, engine.VALIDATION_RECOVERY_POLICY}:
+                raise ValueError("The saved validation recovery policy is unsupported.")
             # Unmarked saved runs began with the v2 prompt; their units and requests keep that identity.
             options["_prompt_version"] = saved.get("prompt_version", "mortis-pr-prompt/v2") if saved else engine.PROMPT_VERSION
             if options["_prompt_version"] not in {"mortis-pr-prompt/v2", engine.PROMPT_VERSION}:
@@ -190,6 +194,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "full_tree_source_policy": full_tree_source_policy, "assessment_attribution": attribution,
                     "source_tool_policy": source_tool_policy, "evidence_policy": options["_evidence_policy"],
                     "discovery_result_policy": options["_discovery_result_policy"],
+                    "validation_recovery_policy": options["_validation_recovery_policy"],
                     "prompt_version": options["_prompt_version"],
                     "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],

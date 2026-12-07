@@ -139,7 +139,9 @@ If a new scan task reaches its output limit and token usage is known, Mortis can
 request one shorter response. Both requests use the same stage budget and output
 cap. Unknown usage keeps its reservation and blocks this recovery.
 
-`--second-pass` is an optional review experiment, disabled by default. Do not
+`--second-pass` is an optional review experiment, disabled by default.
+`--second-pass=candidates` revisits only units whose first pass nominated a
+candidate. Do not
 enable it or increase limits as an implicit recovery step.
 
 ## Graph and secret rotation

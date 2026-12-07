@@ -6,6 +6,15 @@ callers can supply `overrides={"second_pass": True}`. The default is false. Resu
 uses the pinned configuration and saved overrides and rejects new overrides.
 Historical plans without this option continue with one discovery pass.
 
+`--second-pass=candidates`, `[review].second_pass = "candidates"` or the same override
+value limits the pass to units whose first pass nominated at least one candidate.
+Other units keep their first-pass result; those that shared a request with a revisited
+unit stay in it as context. The report
+then carries `second_pass.selection = "candidates"`, and `second_pass.units` lists
+only the revisited units. In the live measurement below, units with a first-pass
+candidate produced 10 of the 12 golden defects that only the second pass found, for
+57% of its discovery tokens. This selection has no live measurement of its own.
+
 This pass re-examines units whose first discovery completed validation, with the
 first candidates supplied as untrusted avoid-repeat context. It has separate task
 and provider-session identities and its own bounded evidence/validation rounds.
@@ -20,7 +29,8 @@ duplicates and all new candidates still follow the ordinary assessment policy.
 First-pass findings and coverage survive second-pass failures. Such failures make
 the review partial and appear in errors and `second_pass.units`; completed file
 coverage still describes validated first-pass analysis. No failed first-pass unit
-becomes complete because of the second pass. `second_pass` is absent when disabled.
+becomes complete because of the second pass. `second_pass` is absent when disabled, and
+`second_pass.selection` is absent unless the selection is `candidates`.
 
 ## Offline experiment
 
