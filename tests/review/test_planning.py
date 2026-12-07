@@ -262,7 +262,9 @@ def test_language_template_admission_preserves_trusted_rules_and_exclusions(repo
     assert selected.units[0].source == template
     assert selected.units[0].rule == rule
     assert {item["path"] for item in result.exclusions} >= {
-        "packaging/ignored/skip.rb.in", "build-input.unknown.in", "test_sample.py.in"}
+        "packaging/ignored/skip.rb.in", "build-input.unknown.in"}
+    # The current test target policy reviews test templates as targets.
+    assert "test_sample.py.in" in {item.path for item in result.selected}
 
 
 @pytest.mark.parametrize("path", ["tls.pem.in", "tls.key.in", "tls.pem.in.in", "tls.KEY.IN",

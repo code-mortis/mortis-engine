@@ -72,7 +72,8 @@ inputs return 1. These statuses make no assertion about successful analysis.
 Reasons come from the planner's own policy: `mandatory_exclusion`,
 `configured_exclusion`, `rule_exclusion`, `unsupported_source`, `default_directory`,
 `default_test` or `default_pattern`. Git inventory exclusions retain `binary` and
-`deleted`. Rename eligibility checks both old and new paths. Supporting-evidence
+`deleted`. Current reviews select test files as targets, so `default_test` appears
+only for runs saved before that default. Rename eligibility checks both old and new paths. Supporting-evidence
 admission can differ from review-target selection; preview reports review targets.
 
 Generated review reports can be eligible source when committed or left unignored.

@@ -60,7 +60,7 @@ def test_unmarked_verification_recovers_completed_request_and_source_followup(re
     head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value if value else 0\n",
                          "tests/test_retry.py": "assert inverse(0) == 0  # guard\n"})
     original = {"head_sha": base, "findings": [{**candidate(base), "id": "finding-1"}]}
-    options = {**RepoSettings().model_dump(), "_evidence_policy": policy}
+    options = {**RepoSettings().model_dump(), "_evidence_policy": policy, "_test_target_policy": None}
 
     def interrupt(stage, key, request):
         assert stage == "verification"
@@ -89,7 +89,8 @@ def test_unmarked_verification_recovers_completed_request_and_source_followup(re
 
         session.callback = resume
         result = asyncio.run(workflows.verify(isolated, env, original, head,
-            {**RepoSettings().model_dump(), "_evidence_policy": None, "_unmarked_verification_policy": True}, session))
+            {**RepoSettings().model_dump(), "_evidence_policy": None, "_unmarked_verification_policy": True,
+             "_test_target_policy": None}, session))
     assert result["verifications"][0]["status"] == "completed"
     assert len(session.sent) == sent_before + 1
     assert all(session.records[key] == value for key, value in saved.items())
@@ -161,7 +162,8 @@ def test_legacy_auto_resolve_reuses_original_verification_and_keeps_followup_pol
                          "tests/test_retry.py": "assert inverse(0) == 0\n"})
     head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value if value else 0\n"})
     original = {"head_sha": base, "findings": [{**candidate(base), "id": "finding-1"}]}
-    options = {**RepoSettings().model_dump(), "_evidence_policy": None, "auto_resolve": True}
+    options = {**RepoSettings().model_dump(), "_evidence_policy": None, "_test_target_policy": None,
+               "auto_resolve": True}
 
     def respond(stage, key, request):
         if key.endswith(":0"):
@@ -250,7 +252,7 @@ def test_saved_assessment_restores_policy_for_requested_tests(repo, integration,
 def test_legacy_analysis_reads_keep_default_test_exclusion(repo):
     base = commit(repo, {"app.py": "value = 1\n", "tests/test_retry.py": "assert value == 1\n"})
     head = commit(repo, {"app.py": "value = 2\n"})
-    options = {**RepoSettings().model_dump(), "_evidence_policy": None}
+    options = {**RepoSettings().model_dump(), "_evidence_policy": None, "_test_target_policy": None}
     calls = [ToolCall(id="read-test", name="read_source", arguments={
         "path": "tests/test_retry.py", "start_line": 1, "end_line": 1})]
     with source.local_repository(repo) as (isolated, env):

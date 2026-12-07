@@ -269,8 +269,23 @@ Review flags also include `--assessment-token-budget`, `--verification-token-bud
 
 Mortis assesses candidates before reporting confirmed findings and generates a summary of the reviewed changes. The JSON report retains rejected and uncertain candidates. With `auto_resolve = true`, later reviews of the same scope check earlier open findings against both revisions. A verified fix can update the current local status. Earlier reports remain available by ID.
 
-Default-omitted tests may be read as pinned supporting evidence without becoming review
-targets. Explicit exclusions and protected paths still apply. Tests are never executed:
+Reviews include test files as targets by default, for example `test_*.py`, `*.test.ts`
+and files under `__tests__/`. A PR that changes tests therefore uses more tokens.
+Fixtures, snapshots, `testdata` and generated files stay excluded. To exclude tests
+again, add their globs to `[review].exclusions` on the base branch:
+
+```toml
+[review]
+exclusions = """
+tests/**
+**/test_*.py
+**/*.test.ts
+"""
+```
+
+A test that you exclude this way is also not read as supporting evidence. Explicit
+exclusions and protected paths still apply. A run started before this default keeps its saved plan on
+`--resume`. Tests are never executed:
 only their supplied inputs and assertions can support or refute a claim. Assessment
 can request bounded merge-base evidence to distinguish an existing defect from one
 introduced or activated by the change. Full-tree reviews continue to evaluate defects
@@ -290,9 +305,10 @@ See [symbol search limits](docs/review-improvements/3-symbol-search.md).
 
 The optional `--second-pass` experiment searches for additional candidates through the
 same analysis budget and normal assessment. It is disabled by default and can also be
-configured with `[review].second_pass = true`; resume retains the saved choice. A failed
+configured with `[review].second_pass = true`; resume retains the saved choice.
+`--second-pass=candidates` revisits only units whose first pass nominated a candidate. A failed
 second pass preserves validated first-pass results and reports incomplete analysis.
-See [the experiment](docs/second-pass.md) for limits. The offline replay suite and
+See [the experiment](docs/second-pass.md) for limits and a live measurement. The offline replay suite and
 recorded results are in the companion `mortis-benchmarks` project.
 
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Findings are available even in a partial report.

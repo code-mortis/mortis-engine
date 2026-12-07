@@ -226,7 +226,7 @@ def run(args):
     if args.preview and args.second_pass:
         raise ValueError("--preview shows primary scope only; omit --second-pass.")
     if args.second_pass:
-        overrides["second_pass"] = True
+        overrides["second_pass"] = True if args.second_pass == "all" else args.second_pass
     comparison = {key: value for key in settings.COMPARISON_FLAGS if (value := getattr(args, key)) is not None}
     if comparison and (args.preview or not (args.base or args.resume)):
         raise ValueError("Incremental and unchanged-review flags require --base and cannot be used with --preview.")
@@ -311,7 +311,9 @@ def add_parser(commands):
     mode.add_argument("--staged", action="store_true", help="Review the index against HEAD")
     mode.add_argument("--all", action="store_true", help="Review all eligible tracked files at --head")
     parser.add_argument("--head", help="Branch, tag or commit (default: HEAD)")
-    parser.add_argument("--second-pass", action="store_true", help="Opt into a bounded complementary discovery pass after primary analysis")
+    parser.add_argument("--second-pass", nargs="?", const="all", choices=("all", "candidates"),
+                        help="Opt into a bounded complementary discovery pass after primary analysis "
+                             "(candidates: only where the first pass nominated a candidate)")
     parser.add_argument("--incremental", action=argparse.BooleanOptionalAction,
                         help="Review files changed since the previous complete branch review")
     parser.add_argument("--skip-unchanged", action=argparse.BooleanOptionalAction,

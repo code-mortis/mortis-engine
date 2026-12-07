@@ -113,6 +113,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             attribution = saved.get("assessment_attribution") if saved else assessment.ATTRIBUTION_VERSION
             options["_evidence_policy"] = planning.saved_evidence_policy(saved) if saved else planning.EVIDENCE_POLICY
             planning.supports_test_evidence(options)
+            options["_test_target_policy"] = saved.get("test_target_policy") if saved else planning.TEST_TARGET_POLICY
+            planning.reviews_tests(options)
             options["_source_line_policy"] = saved.get("source_line_policy") if saved else source_lines.POLICY
             key_policy = saved.get("assessment_task_key_policy") if saved else workflows.ASSESSMENT_TASK_KEY_POLICY
             if key_policy not in (None, workflows.ASSESSMENT_TASK_KEY_POLICY):
@@ -123,6 +125,10 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_discovery_result_policy"] = saved.get("discovery_result_policy") if saved else engine.DISCOVERY_RESULT_POLICY
             if options["_discovery_result_policy"] not in {None, engine.DISCOVERY_RESULT_POLICY}:
                 raise ValueError("The saved discovery result policy is unsupported.")
+            options["_validation_recovery_policy"] = (saved.get("validation_recovery_policy") if saved
+                                                      else engine.VALIDATION_RECOVERY_POLICY)
+            if options["_validation_recovery_policy"] not in {None, engine.VALIDATION_RECOVERY_POLICY}:
+                raise ValueError("The saved validation recovery policy is unsupported.")
             # Unmarked saved runs began with the v2 prompt; their units and requests keep that identity.
             options["_prompt_version"] = saved.get("prompt_version", "mortis-pr-prompt/v2") if saved else engine.PROMPT_VERSION
             if options["_prompt_version"] not in {"mortis-pr-prompt/v2", engine.PROMPT_VERSION}:
@@ -189,7 +195,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "assessment_task_key_policy": key_policy, "source_line_policy": options["_source_line_policy"],
                     "full_tree_source_policy": full_tree_source_policy, "assessment_attribution": attribution,
                     "source_tool_policy": source_tool_policy, "evidence_policy": options["_evidence_policy"],
+                    "test_target_policy": options["_test_target_policy"],
                     "discovery_result_policy": options["_discovery_result_policy"],
+                    "validation_recovery_policy": options["_validation_recovery_policy"],
                     "prompt_version": options["_prompt_version"],
                     "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],

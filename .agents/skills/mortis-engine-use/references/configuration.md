@@ -67,6 +67,11 @@ controls rules, exclusions, background and an optional model override. The
 profile supplies the provider endpoint and credentials. Use one-run flags for
 requested overrides; do not commit configuration just to run an analysis.
 
+Reviews include test files as targets by default. Fixtures, snapshots, `testdata`
+and generated files stay excluded. To exclude tests, add their globs to
+`[review].exclusions`, for example `exclusions = "tests/**, **/test_*.py"`.
+A resumed review keeps the test selection it started with. Tests are never executed.
+
 `[review].review_sensitivity` is `low_noise`, `balanced` (default) or `broad`.
 With `low_noise`, each confirmed candidate gets a second assessment that tries
 to refute it, so assessment uses more requests and budget. A resumed review keeps
@@ -139,7 +144,9 @@ If a new scan task reaches its output limit and token usage is known, Mortis can
 request one shorter response. Both requests use the same stage budget and output
 cap. Unknown usage keeps its reservation and blocks this recovery.
 
-`--second-pass` is an optional review experiment, disabled by default. Do not
+`--second-pass` is an optional review experiment, disabled by default.
+`--second-pass=candidates` revisits only units whose first pass nominated a
+candidate. Do not
 enable it or increase limits as an implicit recovery step.
 
 ## Graph and secret rotation

@@ -140,7 +140,7 @@ def test_preview_reasons_limits_and_admission_errors(repo):
     reasons = {row["path"]: row["reason"] for row in limited["excluded_files"]}
     assert reasons["custom.py"] == "configured_exclusion"
     assert reasons["rule.py"] == "rule_exclusion"
-    assert reasons["skip_test.py"] == "default_test"
+    assert "skip_test.py" not in reasons
     assert reasons["binary.py"] == "binary"
     assert reasons["notes.unknown"] == "unsupported_source"
     unlimited = preview_local(repo, mode="all", overrides={"max_files": 0})
@@ -154,7 +154,7 @@ def test_preview_reasons_limits_and_admission_errors(repo):
 @pytest.mark.parametrize("output_format", ["text", "json"])
 def test_cli_preview_does_not_select_a_profile(repo, monkeypatch, capsys, output_format):
     monkeypatch.chdir(repo)
-    commit(repo, {"app.py": "value = 1\n", "skip_test.py": "assert True\n"})
+    commit(repo, {"app.py": "value = 1\n", "fixtures/sample.py": "value = 2\n"})
     monkeypatch.setattr(config, "load", lambda: pytest.fail("Preview selected profile"))
     assert cli.main(["review", "--all", "--preview", "--format", output_format]) == 0
     out = capsys.readouterr()
@@ -164,7 +164,7 @@ def test_cli_preview_does_not_select_a_profile(repo, monkeypatch, capsys, output
         assert result["schema_version"] == "mortis.review-preview/v1"
         assert "run_id" not in result and "usage" not in result
     else:
-        for text in ("Review scope preview", "Selected: app.py", "default_test", "Planned batches:", "Assigned source:"):
+        for text in ("Review scope preview", "Selected: app.py", "default_directory", "Planned batches:", "Assigned source:"):
             assert text in out.out
 
 

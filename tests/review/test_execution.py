@@ -665,3 +665,37 @@ def test_candidate_draft_survives_source_round_after_repair(monkeypatch):
     state, report, findings = engine.run(None, {}, plan(), CONNECTION, OPTIONS, {})
     assert state == "completed" and len(calls) == 3 and len(findings) == 1
     assert report["summary"]["total_tokens"] == 30
+
+
+@pytest.mark.parametrize("known_usage", [True, False])
+def test_invalid_result_of_a_shared_batch_is_narrowed_to_single_units(monkeypatch, known_usage):
+    value = plan(2)
+    value.batches = [value.units]
+    calls = []
+
+    async def send(connection, credentials, request, **kwargs):
+        payload = json.loads(request.messages[0].content)
+        calls.append(request)
+        response = final(request, tokens=10 if known_usage else None)
+        if len(payload["assigned_units"]) == 2 or payload["assigned_units"][0]["path"] == "app1.py":
+            response.output["completed_units"] = []
+        return response
+
+    monkeypatch.setattr(gateway, "send", send)
+    state, report, _ = engine.run(None, {}, value, CONNECTION, OPTIONS, {})
+    if not known_usage:
+        # Unknown consumption never leads to further dispatch.
+        assert state == "failed" and len(calls) == 1
+        return
+    # A plan saved before the split existed keeps failing the whole batch.
+    assert engine.run(None, {}, value, CONNECTION, {**OPTIONS, "_validation_recovery_policy": None}, {})[0] == "failed"
+    assert len(calls) == 6
+    del calls[4:]
+    # Combined request, its one repair, then one narrowed request per unit without the invalid draft.
+    assert state == "partial" and len(calls) == 4
+    assert [error["message"] for error in report["errors"]] == ["invalid_result"]
+    assert [unit["status"] for unit in report["units"]] == ["completed", "failed"]
+    for request in calls[2:]:
+        assert "did not pass validation" in request.instructions and not request.tools
+        assert request.max_output_tokens == calls[0].max_output_tokens
+        assert all("previous_result_draft" not in message.content for message in request.messages)
