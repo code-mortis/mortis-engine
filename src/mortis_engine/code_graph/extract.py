@@ -79,6 +79,12 @@ def syntax_tree(parser, source, language):
             and not any(char in node.text for char in (b"<", b">", b"{", b"}"))):
             # shortcut: recover only unambiguous JSX text until tree-sitter-typescript#371 ships.
             masked[node.start_byte:node.end_byte] = node.text.replace(b"&", b" ")
+        string = node.parent
+        if (node.type == "ERROR" and string.type == "string" and string.parent.type == "jsx_attribute"
+            and b"&" in node.text and string.children[0].type == string.children[-1].type in {'"', "'"}
+            and not string.children[-1].is_missing and string.children[0].text not in node.text):
+            # shortcut: quoted JSX attribute text is literal; no tree-sitter grammar release accepts a bare & here yet.
+            masked[node.start_byte:node.end_byte] = node.text.replace(b"&", b" ")
     # Equal-length ASCII replacements preserve original UTF-8 byte and line positions.
     recovered = parser.parse(bytes(masked)).root_node if masked != source else root
     if language in {"typescript", "tsx"}:

@@ -150,8 +150,36 @@ def test_jsx_ampersand_recovery_keeps_real_syntax_errors_partial(source):
     assert not any(item.name == "Broken" for item in result.symbols)
 
 
-def test_ambiguous_jsx_recovery_keeps_parser_warning():
-    payload = request({"section.tsx": "function Section() { return <>café & té\r\n& more</>; }"})
+@pytest.mark.parametrize("extension", ["jsx", "tsx"])
+@pytest.mark.parametrize("markup", ['<Link to="/?a=1&b=2">café</Link>',
+                                   '<Link to="/?review=running&review=queued&review=blocked" />',
+                                   "<a title='A&B' data-x=\"1&2\">Limits & rules</a>",
+                                   '<a href="/?a=1&amp;b=2" title="&#38; &more">x</a>'])
+def test_jsx_attribute_ampersands_preserve_original_definition_ranges(extension, markup):
+    source = f"export function Section() {{\r\n  return {markup};\r\n}}\r\n"
+    payload = request({f"section.{extension}": source})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "parsed" and result.files[0].reason is None
+    symbol = next(item for item in result.symbols if item.name == "Section")
+    assert source.encode()[symbol.start_byte:symbol.end_byte].decode() == source.removeprefix("export ").rstrip("\r\n")
+
+
+@pytest.mark.parametrize("source", [
+    'function Broken() { return <a href="/?a=1&b=2" title={a & }>x</a>; }',
+    'function Broken() { return <a href="/?a=1&b=2>x</a>; }',
+    'function Section() { return <a href="/?a=1&b=2">x</a>; }\nconst broken = ;',
+])
+def test_jsx_attribute_ampersand_recovery_keeps_real_syntax_errors_partial(source):
+    payload = request({"section.tsx": source})
+    result = validate_result(payload, extract(payload))
+    assert result.files[0].status == "partial" and result.files[0].reason == "syntax_error"
+    assert not any(item.name == "Broken" for item in result.symbols)
+
+
+@pytest.mark.parametrize("markup", ["<>café & té\r\n& more</>", '<a title="A &">x</a>',
+                                    "<a title='A&B {x}'>x</a>"])
+def test_ambiguous_jsx_recovery_keeps_parser_warning(markup):
+    payload = request({"section.tsx": f"function Section() {{ return {markup}; }}"})
     result = validate_result(payload, extract(payload))
     assert result.files[0].status == "partial" and result.files[0].reason == "syntax_error"
 
