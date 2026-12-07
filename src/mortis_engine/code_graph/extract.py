@@ -140,10 +140,12 @@ def recover_grammar_gaps(root, source, masked, language):
                     mask(masked, start, end)
                 elif text == "&":
                     # Rewrite only ampersands the parser rejected, never code past the attribute.
-                    for position in range(start, end):
+                    position = source.find(b"&", start, end)
+                    while position != -1:
                         index = bisect.bisect_right(starts, position) - 1
-                        if source[position] == 38 and index >= 0 and position < spans[index][1]:
+                        if index >= 0 and position < spans[index][1]:
                             masked[position] = 32
+                        position = source.find(b"&", position + 1, end)
                 else:
                     masked[start:end] = text
     for node in errors:
