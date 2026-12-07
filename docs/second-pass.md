@@ -40,5 +40,27 @@ duplicates, total tokens and measured spend on an independent frozen holdout wit
 human adjudication. The default token and spend ceilings are each twice the baseline.
 
 The engine regression is `tests/review/test_second_discovery.py`. The replay
-regressions live with the suite. Live-provider quality, cost and latency remain
-unmeasured, and the feature remains opt-in.
+regressions live with the suite. The feature remains opt-in.
+
+## Live measurement
+
+The `reviewbench` suite in `mortis-benchmarks` measured the released 0.1.14 package
+with and without `--second-pass` on the 25-PR ReviewBench test set, with one provider
+and model, one engine run per arm and one LLM judge pass. Its results README records
+the inputs, per-PR runs and limits.
+
+| Set | Arm | Published findings | Golden defects found | Grounded precision | Grounded recall |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Dev, 12 PRs | one pass (two runs) | 19 and 26 | 15 and 18 of 126 | 66.7% and 75.0% | 11.9% and 14.3% |
+| Dev, 12 PRs | second pass | 40 | 24 of 126 | 72.4% | 19.0% |
+| Holdout, 13 PRs | one pass | 163 | 41 of 216 | 81.6% | 19.0% |
+| Holdout, 13 PRs | second pass | 154 | 51 of 216 | 86.8% | 23.6% |
+
+On the dev set the second pass used 6.40M tokens against 2.81M and 3.42M for one
+pass. Single holdout PRs used up to four times the one-pass tokens. The holdout
+total is unknown because provider failures left consumption unknown.
+
+This is supporting evidence, not the prospective acceptance described above. An LLM
+judge replaced human adjudication, each arm ran once, the measured cost exceeds the
+default ceiling of twice the baseline, and provider failures interrupted the holdout
+run. Latency was not measured under controlled conditions.
