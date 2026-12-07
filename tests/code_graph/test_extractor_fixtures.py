@@ -184,6 +184,13 @@ def test_jsx_attribute_recovery_never_rewrites_code_past_the_attribute():
     assert result.files[0].status == "parsed" and any(item.name == "F" for item in result.symbols)
 
 
+def test_jsx_attribute_recovery_keeps_import_specifiers_after_mixed_quotes():
+    source = "import a from \"./x=\"; import b from './&'; const el = <a title='A&B'/>; import c from \"./c\";"
+    payload = request({"a.tsx": source})
+    result = validate_result(payload, extract(payload))
+    assert {item.specifier for item in result.imports} == {"./x=", "./&", "./c"}
+
+
 def test_ambiguous_jsx_recovery_keeps_parser_warning():
     payload = request({"section.tsx": "function Section() { return <>café & té\r\n& more</>; }"})
     result = validate_result(payload, extract(payload))
@@ -245,6 +252,10 @@ def test_grammar_gap_recovery_parses_valid_syntax_and_keeps_facts(path, gap, sym
     ("a.rs", 'unsafe extern "C" { safe pub fn abs(x: i32) -> i32; }\nfn broken() {}'),
     ("a.rs", 'unsafe extern "C" { pub fn abs(x: i32) safe -> i32; }\nfn broken() {}'),
     ("a.cpp", "void broken(this) {}"),
+    ("a.ts", "export default function (a: string): void ]]] ;\nfunction Broken() {}"),
+    ("a.ts", "export default function ( import x from './hidden' ) ;\nfunction Broken() {}"),
+    ("a.ts", "interface Broken<in in T> {}"),
+    ("Main.java", "public class Broken { void f() {\n    import module a.b;\n} }"),
 ])
 def test_grammar_gap_recovery_keeps_real_syntax_errors_partial(path, source):
     payload = request({path: source})

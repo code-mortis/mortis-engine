@@ -101,7 +101,7 @@ LEXICAL_GAPS = (
      lambda match: (match.start(1), match.end(1), None)),
     ({"cpp"}, rb"\bif\s++((?:!\s*+)?consteval)\b(?=\s*+\{)",
      lambda match: (match.start(1), match.end(1), b"(1)".ljust(len(match[1])))),
-    ({"java"}, rb"\bimport\s++module\s++[\w.]++\s*+;", lambda match: (match.start(), match.end(), None)),
+    ({"java"}, rb"(?m)^import\s++module\s++[\w.]++\s*+;", lambda match: (match.start(), match.end(), None)),
 )
 
 
@@ -171,7 +171,10 @@ def recover_grammar_gaps(root, source, masked, language):
                   and not node.children[0].is_named):
                 masked[node.start_byte] = ord("_")  # keyword property name; property names are not facts
             elif (parent.type == "expression_statement" and previous is not None and previous.text == b"export"
-                  and kinds[:2] == ["default", "function"] and "statement_block" not in kinds):
+                  and [child.type for child in parent.children] in (["identifier", "ERROR", ";"], ["identifier", "ERROR"])
+                  and [kind for kind in kinds if kind != "type_parameters"] in (
+                      ["default", "function", "formal_parameters"], ["default", "function", "formal_parameters", "type_annotation"])
+                  and not any(child.has_error for child in node.children)):
                 mask(masked, parent.start_byte, parent.end_byte)  # anonymous default overload signature
         if language in {"javascript", "typescript", "tsx"}:
             if parent.type in {"export_clause", "export_specifier", "named_imports", "import_specifier"} and kinds[:1] == ["as"]:
@@ -207,7 +210,7 @@ def recover_grammar_gaps(root, source, masked, language):
                       for leaf in (token.children if token.type == "ERROR" and token.children else [token])
                       if leaf.type != "comment" and not leaf.is_missing]
             for before, token, after in zip(tokens, tokens[1:], tokens[2:], strict=False):
-                if (token.text in {b"in", b"out"} and before.text in {b"<", b",", b"in"}
+                if (token.text in {b"in", b"out"} and (before.text in {b"<", b","} or before.text == b"in" and token.text == b"out")
                         and re.match(rb"[A-Za-z_$]", after.text) and not after.text.startswith(b"extends")):
                     mask(masked, token.start_byte, token.end_byte)
         if (language == "c" and node.type == "declaration" and first.text == b"auto"
