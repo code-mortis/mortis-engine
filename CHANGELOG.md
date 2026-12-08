@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Code graph extraction now reads valid syntax that the pinned Tree-sitter grammars reject. Before, such files were reported as partly parsed, and the declarations around the error could be missing from the graph. The newest grammar releases do not fix these cases yet. Covered syntax:
+  - JSX (`.jsx`, `.tsx`): a bare `&` in a quoted attribute, for example `<Link to="/?a=1&b=2">`.
+  - TypeScript: `export type * from`, `in`/`out` variance annotations, `interface A extends import("x").B`, escapes in template literal types, `global { }` inside `declare module`, anonymous `export default function` overload signatures, and keywords such as `abstract` used as property names.
+  - JavaScript and TypeScript: a class field without `;` before a computed key, and reserved words as export names, for example `export { a as null }`.
+  - Python: `lazy import` (3.15) and type parameter defaults (3.13).
+  - C23 `auto` declarations, C++23 explicit object parameters (`this S& self`) and `if consteval`, Rust `safe` items in `unsafe extern` blocks, and Java module imports.
+- A file whose whole parse tree is an error no longer stops code graph extraction for the whole repository. Diagnostics for deeply nested files are also faster.
+- The extractor version is now `tree-sitter/0.27.0-mortis/11`. Run `mortis graph build` again to create parser image `mortis-engine-parser:0.1.5`; saved reviews keep their retained graph context.
+
 ## 0.1.16 - 2026-12-07
 
 - `--second-pass=candidates`, or `[review].second_pass = "candidates"`, limits the optional second discovery pass to units whose first pass nominated a candidate. The bare `--second-pass` and `second_pass = true` still revisit every validated unit. The report adds `second_pass.selection` only for the new selection.
