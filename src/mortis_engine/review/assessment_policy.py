@@ -20,6 +20,12 @@ _V2_CONFIRM = ("Confirmed requires a concrete current cause, a triggering condit
                "shared mutable state from concurrent requests or workers is a reachable trigger; a specific "
                "interleaving does not need to be demonstrated. Confirm when the supplied source makes the defect "
                "likely and no supplied counterevidence rules it out. ")
+# Runs pinned to policy.REVIEW_SCOPE_POLICY confirm verified low-severity review issues as well.
+_SCOPE_CONFIRM = ("An issue that is not a runtime defect, including a low-severity style, formatting, naming, "
+                  "readability, maintainability, test, documentation or accessibility problem, is confirmed when the "
+                  "supplied current source verifies it. ")
+_PREFERENCE_REJECT = "Reject speculative future changes, preference-only refactoring and disproven claims."
+_SCOPE_REJECT = "Reject speculative future changes and disproven claims."
 _V1_MISSING = "Missing necessary context means uncertain. "
 _V2_MISSING = ("Missing context that could rebut the defect means uncertain; missing context that only fails to "
                "further confirm a likely defect does not. ")
@@ -55,7 +61,10 @@ def base_instructions(version=ASSESSMENT_POLICY):
 
 def instructions(options, context, snapshot=None, *, version=ASSESSMENT_POLICY):
     """Return the complete assessment instructions for one candidate and its supplied context."""
-    text = base_instructions(version) + "\n\n" + policy.instructions(options, legacy=version == LEGACY_ASSESSMENT_POLICY)
+    text = base_instructions(version)
+    if version == ASSESSMENT_POLICY and policy.review_scope(options):
+        text = text.replace(_V2_CONFIRM, _V2_CONFIRM + _SCOPE_CONFIRM).replace(_PREFERENCE_REJECT, _SCOPE_REJECT)
+    text += "\n\n" + policy.instructions(options, legacy=version == LEGACY_ASSESSMENT_POLICY)
     attribution = context.get("attribution", {})
     if attribution.get("version") == 1:
         text += "\n\n" + assessment.ATTRIBUTION_INSTRUCTIONS

@@ -22,6 +22,7 @@ from . import (
     engine,
     file_policy,
     planning,
+    policy,
     settings,
     snapshots,
     source,
@@ -129,6 +130,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                                                       else engine.VALIDATION_RECOVERY_POLICY)
             if options["_validation_recovery_policy"] not in {None, engine.VALIDATION_RECOVERY_POLICY}:
                 raise ValueError("The saved validation recovery policy is unsupported.")
+            # Saved runs without the marker keep the original exclusion of style and optional issues.
+            options["_review_scope_policy"] = saved.get("review_scope_policy") if saved else policy.REVIEW_SCOPE_POLICY
+            policy.review_scope(options)
             # Unmarked saved runs began with the v2 prompt; their units and requests keep that identity.
             options["_prompt_version"] = saved.get("prompt_version", "mortis-pr-prompt/v2") if saved else engine.PROMPT_VERSION
             if options["_prompt_version"] not in {"mortis-pr-prompt/v2", engine.PROMPT_VERSION}:
@@ -196,6 +200,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "full_tree_source_policy": full_tree_source_policy, "assessment_attribution": attribution,
                     "source_tool_policy": source_tool_policy, "evidence_policy": options["_evidence_policy"],
                     "test_target_policy": options["_test_target_policy"],
+                    "review_scope_policy": options["_review_scope_policy"],
                     "discovery_result_policy": options["_discovery_result_policy"],
                     "validation_recovery_policy": options["_validation_recovery_policy"],
                     "prompt_version": options["_prompt_version"],

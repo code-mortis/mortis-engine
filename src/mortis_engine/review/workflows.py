@@ -86,6 +86,7 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
             task_key = saved["task_key"]
             options = {**options, "_evidence_policy": planning.saved_evidence_policy(saved["options"]),
                        "_test_target_policy": saved["options"].get("_test_target_policy"),
+                       "_review_scope_policy": saved["options"].get("_review_scope_policy"),
                        "_assessment_policy": saved_assessment_policy(saved["options"])}
             run = SimpleNamespace(base_sha=run.base_sha, head_sha=run.head_sha,
                                   config={**run.config, "settings": options})
