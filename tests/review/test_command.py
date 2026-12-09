@@ -618,10 +618,80 @@ def test_review_text_keeps_paths_and_multiline_finding_content_in_their_fields()
                             "content": "First paragraph\nCoverage: example text", "trigger": "First\u2028Second",
                             "consequence": "Fixture", "evidence": []}]}
     lines = review.render(report).splitlines()
+    # Saved reports from before coverage.reused existed still render.
+    assert "Coverage: 1 reviewed, 0 reused, of 1 files. Excluded: 0. Findings: 1. Tokens: 0." in lines
     assert "[low] first\\nsecond.py:1-1" in lines
     assert "  | Coverage: example text" in lines
     assert "Trigger: First\\u2028Second" in lines
     assert sum(line.startswith("Coverage:") for line in lines) == 1
+
+
+def test_review_text_counts_reused_coverage_separately():
+    from mortis_engine.cli import review
+
+    paths = [{"path": "a.py"}, {"path": "b.py"}]
+    report = {"status": "completed", "merge_base": "a" * 40, "head_sha": "b" * 40, "run_id": "fixture",
+              "coverage": {"selected": paths, "completed": [], "reused": paths},
+              "usage": {"total_tokens": 0}, "excluded_files": [], "warnings": [], "errors": [], "findings": [],
+              "comparison": {"strategy": "skipped_unchanged", "reason": "same_tree", "baseline_run_id": "prior"}}
+    lines = review.render(report).splitlines()
+    assert "Coverage: 0 reviewed, 2 reused, of 2 files. Excluded: 0. Findings: 0. Tokens: 0." in lines
+
+
+def test_preview_rejects_run_limits_it_would_ignore(repo, monkeypatch, capsys):
+    from mortis_engine.cli import review
+
+    monkeypatch.setattr(review, "preview_local", lambda *args, **kwargs: pytest.fail("Preview ran"))
+    assert cli.main(["review", "--repo", str(repo), "--preview", "--token-budget", "1000",
+                     "--summary-timeout-seconds", "60"]) == 1
+    err = capsys.readouterr().err
+    assert "--token-budget" in err and "--summary-timeout-seconds" in err and "--max-files" in err
+    seen = []
+    monkeypatch.setattr(review, "preview_local", lambda *args, **kwargs: seen.append(kwargs["overrides"]) or {
+        "schema_version": "mortis.review-preview/v1", "limit_reason": None, "errors": []})
+    assert cli.main(["review", "--repo", str(repo), "--preview", "--max-files", "3", "--format", "json"]) == 0
+    assert seen == [{"max_files": 3}]
+
+
+def test_summary_records_the_reviewed_head_and_resumes_a_saved_head_ref(
+    repo, profile, workflow_provider, monkeypatch, capsys,
+):
+    from mortis_engine.history import History
+    from mortis_engine.review import workflows
+
+    monkeypatch.chdir(repo)
+    base = commit(repo, {"app.py": "value = 1\n"})
+    head = commit(repo, {"app.py": "value = 2\n"})
+    assert cli.main(["review", "--base", base, "--format", "json"]) == 0
+    reviewed = json.loads(capsys.readouterr().out)
+    commit(repo, {"app.py": "value = 3\n"})
+    assert cli.main(["summary", "--run", reviewed["run_id"], "--format", "json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["ref"] == summary["head_sha"] == head
+
+    original = workflows.generate_summary
+    calls = []
+
+    async def interrupted(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(workflows, "generate_summary", interrupted)
+    assert cli.main(["summary", "--run", reviewed["run_id"]]) == 130
+    capsys.readouterr()
+    with History(repo) as history:
+        run_id, = [row["id"] for row in history.list() if row["kind"] == "summary" and not row["finished"]]
+        plan = json.loads(history.row(run_id)["plan"])
+        assert plan["ref"] == head
+        # Summary plans saved before this fix recorded the default HEAD ref.
+        plan["ref"] = "HEAD"
+        with history.db:
+            history.db.execute("UPDATE runs SET plan=? WHERE id=?", (json.dumps(plan), run_id))
+    assert cli.main(["summary", "--resume", run_id, "--format", "json"]) == 0
+    resumed = json.loads(capsys.readouterr().out)
+    assert (resumed["run_id"], resumed["ref"], resumed["head_sha"]) == (run_id, "HEAD", head)
 
 
 @pytest.mark.parametrize("command", ["scan", "summary"])

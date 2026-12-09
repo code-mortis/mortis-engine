@@ -195,13 +195,15 @@ def test_output_failure_preserves_saved_run_and_reports_recovery(repository, pro
     assert cli.main([command, "--repo", str(repository), *(["--all"] if command == "review" else []),
                      "--output", str(path), "--format", "json"]) == 1
     captured = capsys.readouterr()
-    assert not captured.out
+    # The saved result is printed before export, so the failure cannot hide it.
+    printed = json.loads(captured.out)
     assert "disk full fixture" in captured.err and "mortis report --run" in captured.err
     assert "Elapsed:" in captured.err
     with History(repository) as history:
         run_id = history.list()[0]["id"]
         assert history.report(run_id)["status"] == "completed"
-    assert run_id in captured.err
+        assert history.report(run_id) == printed
+    assert f"Saved run: {run_id}" in captured.err
     assert not path.exists()
     assert not list(path.parent.iterdir())
 

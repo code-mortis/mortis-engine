@@ -147,10 +147,11 @@ def render(result):
     coverage = result["coverage"]
     selected = len(coverage["selected"])
     completed = len(coverage["completed"])
+    reused = len(coverage.get("reused", []))
     tokens = result["usage"]["total_tokens"]
     lines = [
         f"Review {result['status']}  {result['merge_base'][:12]}..{result['head_sha'][:12]}",
-        f"Coverage: {completed}/{selected} files fully reviewed. Excluded: {len(result['excluded_files'])}. "
+        f"Coverage: {completed} reviewed, {reused} reused, of {selected} files. Excluded: {len(result['excluded_files'])}. "
         f"Findings: {len(result['findings'])}. Tokens: {tokens if tokens is not None else 'unknown'}.",
         f"Run: {result['run_id']}",
     ]
@@ -247,6 +248,10 @@ def run(args):
     if args.preview:
         if args.resume or args.connection or args.graph or args.progress or args.output or args.second_pass or args.concurrency is not None:
             raise ValueError("--preview inspects local scope only; omit --resume, --connection, --graph, --progress, --output, --second-pass and --concurrency.")
+        # Planning reads only max_files; other run limits would be silently ignored.
+        if unused := [key for key in LIMIT_FLAGS if key != "max_files" and key in overrides]:
+            raise ValueError("--preview uses no run limit other than --max-files; omit "
+                             + ", ".join("--" + key.replace("_", "-") for key in unused) + ".")
         result = preview_local(args.repo, mode=mode, base=args.base, head=args.head or "HEAD",
                                effort=args.effort, overrides=overrides, prompt_token_ceiling=args.prompt_token_ceiling)
         print(json.dumps(result, indent=2) if args.format == "json" else render_preview(result))
@@ -266,8 +271,9 @@ def run(args):
                                   connection=config.connection(name, profile), get_credentials=lambda: config.credentials(profile),
                                   on_plan=announce, profile=name, effort=args.effort, graph=args.graph, resume=args.resume,
                                   progress=progress, concurrency=args.concurrency, overrides=overrides)
+        # Print the saved result first so an export failure cannot hide it.
+        print(json.dumps(result, indent=2) if args.format == "json" else render(result), flush=True)
         write_outputs(result, outputs)
-        print(json.dumps(result, indent=2) if args.format == "json" else render(result))
     finally:
         print(f"Elapsed: {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
     return 1 if result["status"] == "failed" else 2 if result["status"] == "partial" or result["coverage"]["waived"] else 0

@@ -46,7 +46,6 @@ def _run(args):
             finding_run=getattr(args, "run_id", None), resume=args.resume, effort=args.effort,
             rotations=getattr(args, "rotations", ()), concurrency=getattr(args, "concurrency", None), progress=progress,
             overrides=overrides)
-    write_outputs(result, outputs)
     if args.format == "json":
         print(json.dumps(result, indent=2))
     else:
@@ -70,6 +69,8 @@ def _run(args):
         else:
             lines.extend(terminal_block(result["background"]))
         print("\n".join(map(terminal_line, lines)))
+    # Export after printing so an export failure cannot hide the saved result.
+    write_outputs(result, outputs)
     return 0 if result["status"] == "completed" else 2 if result["status"] == "partial" else 1
 
 

@@ -155,6 +155,24 @@ def test_empty_hidden_input_on_new_profile(setup, monkeypatch, provider, protoco
     assert config.config_path().exists() == (exit_code == 0)
 
 
+@pytest.mark.parametrize("interactive", [False, True])
+def test_short_api_key_is_rejected_before_probe_or_save(setup, monkeypatch, capsys, interactive):
+    calls, vault = setup
+    if interactive:
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        monkeypatch.setattr(getpass, "getpass", lambda prompt: "x")
+        command = ["connect", "new", "--provider", "openai", "--protocol", "openai-responses",
+                   "--base-url", "", "--model", "model", "--options", "{}", "--headers-env", "{}"]
+    else:
+        monkeypatch.setenv("TEST_MORTIS_KEY", "1234567")
+        command = arguments()
+    assert cli.main(command) == 1
+    assert not calls
+    assert not vault.values
+    assert not config.config_path().exists()
+    assert "at least 8 characters" in capsys.readouterr().err
+
+
 def test_failed_test_preserves_existing_profile_and_credentials(setup, monkeypatch, capsys):
     _, vault = setup
     assert cli.main(arguments()) == 0

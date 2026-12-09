@@ -17,6 +17,7 @@ from mortis_engine.security import clean_text
 
 PROTOCOLS = ("openai", "openai-responses", "anthropic", "anthropic-bedrock")
 OPTIONS = "timeout_sec, prompt_token_ceiling, retry_codes, extra_body, auth_header, aws_region, aws_profile"
+MIN_API_KEY_CHARS = 8
 
 
 def object_json(value):
@@ -161,7 +162,12 @@ def connect(args):
     for header, source in headers_env.items():
         secrets["extra_headers"][header] = config.environment(source)
     if not secrets["api_key"] and protocol != "anthropic-bedrock":
-        raise ValueError("Provide --api-key-env or enter an API key. Local endpoints may use a placeholder.")
+        raise ValueError("Provide --api-key-env or enter an API key. "
+                         f"Local endpoints may use a placeholder of at least {MIN_API_KEY_CHARS} characters.")
+    # Redaction replaces every occurrence of the key, so a short key would corrupt paths and source.
+    if secrets["api_key"] and len(secrets["api_key"]) < MIN_API_KEY_CHARS:
+        raise ValueError(f"API keys must have at least {MIN_API_KEY_CHARS} characters. "
+                         f"Local endpoints may use a placeholder of at least {MIN_API_KEY_CHARS} characters.")
     if previous and not reuse and not args.api_key_env and not args.ambient_auth and not interactive:
         raise ValueError("The credential destination changed. Explicitly choose --api-key-env or --ambient-auth.")
     if api_key_env:
