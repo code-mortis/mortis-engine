@@ -220,7 +220,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                 reused_paths = selection.get("reused_paths", ())
                 # The compatible baseline already holds the reviewed ranges and their exact unit keys.
                 plan_options = {**options, "_affected_caller_policy": None} if reuse_callers else options
-                plan = plan_snapshot(snap, plan_options, stopped,
+                # Planning ignores the deadline: a timeout raised here would leave a saved run that no resume can finish.
+                # engine.run then records the expired deadline against the real plan.
+                plan = plan_snapshot(snap, plan_options, lambda: False,
                     prompt_token_ceiling=connection["options"].get("prompt_token_ceiling"),
                     full_tree_source_policy=full_tree_source_policy, reused_paths=reused_paths)
                 if unchanged and (plan.limit_reason or {item.path for item in plan.selected} != set(plan.reused)):
@@ -229,8 +231,10 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     paths = {item.path for item in plan.selected} | {unit.path for unit in plan.units}
                     on_plan(len(paths - set(plan.reused)), connection["model"])
                 # An empty diff needs neither a model nor credentials unless there are prior fixes to verify.
+                # Selected files reach the summary provider call even when none of them produced a batch;
+                # caller-only batches have no selected file, and caller-only plans without units summarize locally.
                 verify_previous = options["auto_resolve"] and previous and not plan.limit_reason
-                needs_credentials = not unchanged and (plan.batches or verify_previous or plan.limit_reason or plan.reused)
+                needs_credentials = not unchanged and (plan.batches or plan.selected or verify_previous)
                 credentials = credentials_for_history(history, get_credentials) if needs_credentials else {}
                 session = Session(connection, credentials, history=history, run_id=run_id, deadline=deadline,
                                   progress=progress)

@@ -98,8 +98,10 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     return
                 except ReviewStopped:
                     raise
-                except ValueError:
-                    fail(batch, "required_context_limit")
+                except ValueError as exc:
+                    # workflow.Session reports a changed saved task with a plain ValueError and no subclass.
+                    fail(batch, "saved_input_mismatch" if str(exc) == "The saved task has different immutable inputs."
+                         else "required_context_limit")
                     return
                 try:
                     if response.tool_calls:

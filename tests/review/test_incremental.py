@@ -451,3 +451,40 @@ def test_resume_keeps_pinned_incremental_selection(repo, comparison_repo, provid
     result = review_local(repo, connection=connection, get_credentials=dict, resume=run["id"])
     assert result["head_sha"] == head and result["comparison"]["baseline_run_id"] == first["run_id"]
     assert paths(result, "completed") == ["b.py"]
+
+
+def test_selected_files_without_batches_load_credentials_for_the_summary(repo, comparison_repo, provider, connection,
+                                                                          monkeypatch):
+    requests, _ = provider
+    planned = service.plan_snapshot
+
+    def failed_planning(*args, **kwargs):
+        plan = planned(*args, **kwargs)
+        for item in plan.selected:
+            item.error, item.units = "Fixture planning failure", []
+        plan.units, plan.batches = [], []
+        return plan
+
+    monkeypatch.setattr(service, "plan_snapshot", failed_planning)
+    loaded = []
+    report = review_commits(repo, base="main", connection=connection,
+                            get_credentials=lambda: loaded.append(True) or {})
+    assert loaded == [True] and requests["analysis"] == []
+    assert requests["summary"] == [comparison_repo] and report["summary"]["status"] == "completed"
+
+
+def test_deadline_during_planning_still_saves_a_deadline_report(repo, comparison_repo, provider, connection, monkeypatch):
+    requests, _ = provider
+    planned, clock = service.plan_snapshot, service.time.monotonic
+
+    def slow_planning(snap, options, stopped, **kwargs):
+        monkeypatch.setattr(service.time, "monotonic", lambda: clock() + 10**6)
+        return planned(snap, options, stopped, **kwargs)
+
+    monkeypatch.setattr(service, "plan_snapshot", slow_planning)
+    report = review_commits(repo, base="main", connection=connection, get_credentials=lambda: {},
+                            overrides={"timeout_seconds": 60})
+    assert requests["analysis"] == [] and report["status"] == "failed"
+    assert report["units"] and all(unit["error"] == "deadline" for unit in report["units"])
+    with History(repo) as history:
+        assert history.report(report["run_id"])["status"] == "failed"
