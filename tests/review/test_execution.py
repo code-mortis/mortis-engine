@@ -381,6 +381,44 @@ def test_invalid_source_calls_use_remaining_source_rounds(monkeypatch):
     assert report["summary"]["total_tokens"] == 30
 
 
+@pytest.mark.parametrize("final_repair", [True, False])
+@pytest.mark.parametrize("failure", ["invalid", "unparsable"])
+def test_result_after_the_last_source_round_keeps_its_repair(monkeypatch, final_repair, failure):
+    from mortis_engine.schemas import ToolCall
+
+    calls = []
+    limit = engine.ROUNDS[OPTIONS["effort"]]
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(request)
+        if len(calls) <= limit:
+            # Every source round is spent before the first result arrives.
+            return Response(tool_calls=[ToolCall(id=str(len(calls)), name="wrong", arguments={})],
+                            usage=Usage(total_tokens=10))
+        if len(calls) == limit + 1:
+            if failure == "unparsable":
+                raise InferenceError("malformed_response", "Malformed", consumption_unknown=False,
+                                     usage=Usage(total_tokens=10))
+            response = final(request)
+            response.output["completed_units"] = []
+            return response
+        return final(request)
+
+    monkeypatch.setattr(gateway, "send", send)
+    options = OPTIONS if final_repair else {**OPTIONS, "_final_repair_policy": None}
+    state, report, _ = engine.run(None, {}, plan(), CONNECTION, options, {})
+    if not final_repair:
+        # Plans saved before the final repair keep failing at the round limit.
+        assert len(calls) == limit + 1 and state == "failed"
+        assert report["errors"][0]["message"] == ("invalid_result" if failure == "invalid" else "malformed_response")
+        return
+    assert state == "completed" and len(calls) == limit + 2
+    repair = calls[-1]
+    payload = json.loads(repair.messages[-1].content)
+    assert repair.tools == [] and payload["remaining_source_rounds"] == 0
+    assert payload["validation_diagnostics"]["issues"]
+
+
 def test_historical_redaction_metadata_is_rejected_before_dispatch(monkeypatch):
     async def send(*args, **kwargs):
         pytest.fail("Unsupported redaction metadata dispatched inference")
