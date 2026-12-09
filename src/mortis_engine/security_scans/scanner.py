@@ -21,7 +21,7 @@ VERSION = "0.76.2"
 
 
 def state_directory():
-    root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "mortis"
+    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mortis"
     if not root.is_absolute():
         raise ValueError("XDG_STATE_HOME must be an absolute directory.")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -28,12 +28,6 @@ def excluded_source_paths(value, *, excerpts_only=False):
     return sorted(path for path in paths if file_policy.excluded(path))
 
 
-def reusable_source_context(checkpoint):
-    paths = checkpoint.get("context_paths")
-    return (not excluded_source_paths(checkpoint)
-            and (checkpoint.get("source_packing") is not True or isinstance(paths, list) and bool(paths)))
-
-
 def check_saved_sources(context):
     if excluded_source_paths(context, excerpts_only=True):
         raise ValueError("Saved assessment source is excluded by the current mandatory file policy.")

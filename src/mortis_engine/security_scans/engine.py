@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 from pathlib import PurePosixPath
 
 from mortis_engine.review import file_policy
@@ -199,6 +200,7 @@ class Snapshot:
     def populate(self):
         entries = git_source.git(self.git, self.env, "ls-tree", "-r", "-l", "-z", self.sha, stopped=self.stopped)
         total = 0
+        seen = {}
         for entry in entries.split("\0"):
             if not entry:
                 continue
@@ -217,6 +219,18 @@ class Snapshot:
             total += int(size)
             if total > 500_000_000:
                 raise ValueError("The repository exceeds the 500 MB security snapshot limit.")
+            # Case-insensitive or normalizing filesystems would merge these paths into one scanned file.
+            key = unicodedata.normalize("NFC", path).casefold()
+            if key in seen:
+                for colliding in filter(None, (seen[key], path)):
+                    (self.files / colliding).unlink(missing_ok=True)
+                    self.inventory.pop(colliding, None)
+                    self.excluded = [row for row in self.excluded if row["path"] != colliding]
+                    self.problems.append({"path": colliding, "reason": "Path differs from another file only by "
+                                          "letter case or Unicode normalization; neither file was scanned"})
+                seen[key] = None
+                continue
+            seen[key] = path
             try:
                 source = self.read(path)
             except ValueError:

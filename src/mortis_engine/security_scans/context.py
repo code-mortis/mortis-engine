@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from threading import Lock
 from types import SimpleNamespace
 
+from mortis_engine.code_graph.syntax import import_target
 from mortis_engine.review.errors import ReviewStopped
 from mortis_engine.review.source import repository_path
 
@@ -169,46 +170,3 @@ def source_navigation(item, sources, available_paths, stopped):
     _check(stopped)
     return {**result, "hints": hints, "searched_files": scanned,
             "omissions": {**omissions, "unsupported_language": unsupported}, "truncated": truncated}
-
-
-def relative_target(path, specifier, available, python=False, level=0):
-    """Resolve only unambiguous, in-corpus relative file dependencies."""
-    if python:
-        if not level:
-            return None
-        base = path.parent
-        for _ in range(level - 1):
-            if base == PurePosixPath("."):
-                return None
-            base = base.parent
-        base = base.joinpath(*specifier.split(".")) if specifier else base
-        candidates = [str(base) + ".py", str(base / "__init__.py")]
-    else:
-        if not specifier.startswith("."):
-            return None
-        parts = list(path.parent.parts)
-        for part in specifier.split("/"):
-            if part == "..":
-                if not parts:
-                    return None
-                parts.pop()
-            elif part not in ("", "."):
-                parts.append(part)
-        base = PurePosixPath(*parts)
-        candidates = [str(base)] if base.suffix else [
-            str(base) + ext for ext in (".ts", ".tsx", ".js", ".jsx")
-        ] + [str(base / ("index" + ext)) for ext in (".ts", ".tsx", ".js", ".jsx")]
-    matches = [name for name in candidates if name in available]
-    return matches[0] if len(matches) == 1 else None
-
-
-def import_target(path, specifier, language, available):
-    if language == "python":
-        level = len(specifier) - len(specifier.lstrip("."))
-        return relative_target(PurePosixPath(path), specifier[level:], available, python=True, level=level)
-    if language in {"javascript", "typescript", "tsx"}:
-        # Escaped literals and aliases need a language resolver, not filename guessing.
-        if "\\" in specifier or not specifier.startswith(("./", "../")):
-            return None
-        return relative_target(PurePosixPath(path), specifier, available)
-    return None
