@@ -222,6 +222,42 @@ def test_untracked_exclusions_happen_before_source_reads_and_git_ignores_are_res
                 contents(value, path)
 
 
+@pytest.mark.parametrize("variable", ["XDG_CONFIG_HOME", "HOME"])
+def test_worktree_respects_the_default_global_ignore_file(repo, tmp_path_factory, monkeypatch, variable):
+    commit(repo, {"app.py": "x=1\n"})
+    (repo / ".git/info/exclude").write_text("info-excluded.py")
+    home = tmp_path_factory.mktemp("home")
+    dotfiles = home / "dotfiles"
+    dotfiles.mkdir()
+    (dotfiles / "ignore").write_text(".idea/\nscratch.py\n")
+    configuration = home / ".config/git"
+    configuration.mkdir(parents=True)
+    (configuration / "ignore").symlink_to(dotfiles / "ignore")
+    monkeypatch.setenv("HOME", str(home))
+    if variable == "XDG_CONFIG_HOME":
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    else:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    (repo / ".idea").mkdir()
+    for name in (".idea/workspace.xml", "scratch.py", "info-excluded.py", "kept.py"):
+        (repo / name).write_text("y=2\n")
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "kept.py") == "y=2\n"
+        for path in (".idea/workspace.xml", "scratch.py", "info-excluded.py"):
+            with pytest.raises(ValueError):
+                contents(value, path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot name a file with a backslash.")
+def test_untracked_invalid_path_is_excluded_without_stopping_the_snapshot(repo):
+    commit(repo, {"app.py": "x=1\n"})
+    (repo / "a\\b.py").write_text("y=2\n")
+    (repo / "kept.py").write_text("z=3\n")
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "kept.py") == "z=3\n"
+        assert {"path": "a\\b.py", "reason": "excluded"} in value.excluded
+
+
 def test_filters_hooks_fsmonitor_and_environment_do_not_execute(repo, tmp_path, monkeypatch):
     commit(repo, {"app.py": "initial\n", ".gitattributes": "*.py filter=unsafe\n"})
     marker = tmp_path / "executed"

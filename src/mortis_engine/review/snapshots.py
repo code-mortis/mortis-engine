@@ -62,10 +62,25 @@ def _index(repo, env, git_dir):
     if (git_dir / "commondir").exists():
         common = (git_dir / source._read_local(git_dir / "commondir", 4096).decode("utf-8").strip()).resolve(strict=True)
     exclude = common / "info/exclude"
-    if exclude.exists():
+    patterns = source._read_local(exclude, 512_000) if exclude.exists() else b""
+    patterns += _global_ignore()
+    if patterns:
         (repo / "info").mkdir(exist_ok=True)
-        (repo / "info/exclude").write_bytes(source._read_local(exclude, 512_000))
+        (repo / "info/exclude").write_bytes(patterns)
     env["GIT_INDEX_FILE"] = str(repo / "index")
+
+
+def _global_ignore():
+    """Return the user's own default global ignore patterns; Git runs without user config."""
+    # shortcut: only the default global ignore path is read, honor core.excludesFile if users report it
+    configured = os.environ.get("XDG_CONFIG_HOME", "")
+    try:
+        base = Path(configured) if os.path.isabs(configured) else Path.home() / ".config"
+        # Dotfile managers often symlink this file; it is user configuration, not repository data.
+        return b"\n" + source._read_local((base / "git/ignore").resolve(strict=True), 512_000)
+    except (OSError, RuntimeError, ValueError):
+        # A missing, unreadable or oversized file keeps the repository's own ignore rules only.
+        return b""
 
 
 def _entries(repo, env):
@@ -223,7 +238,15 @@ def _local_tree(repo, env, root, git_dir, mode, stopped, options, rules, target)
     index_crlf, index_bytes = {}, 0
     entries, total = {}, 0
     for path in paths:
-        source.repository_path(path)
+        try:
+            source.repository_path(path)
+        except ValueError:
+            # Tracked paths and names with control characters, unsafe to report, still stop the snapshot.
+            if path in staged or not path.isprintable():
+                raise
+            # An untracked name Git accepts but the snapshot cannot hold, such as one with a backslash.
+            excluded.append({"path": path, "reason": "excluded"})
+            continue
         if not planning.allowed_path(path, options, rules):
             excluded.append({"path": path, "reason": "excluded"})
             if not planning.allowed_path(path, options, rules, supporting_evidence=True):
