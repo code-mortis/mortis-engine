@@ -4,7 +4,7 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
-VERSION = 3
+VERSION = 4
 EXCLUDED_DIRS = {
     ".git", ".agents", ".claude", ".codex", ".cursor", ".aws", ".ssh", ".azure", ".kube",
     "node_modules", "vendor", "dist", "build", "target", ".venv", "venv", "__pycache__", "coverage", "generated",
@@ -31,11 +31,12 @@ NAMES = {
     "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "yarn.lock",
     "pipfile.lock", "poetry.lock", "uv.lock", "cargo.lock", "composer.lock", "gemfile.lock",
     "go.sum", "packages.lock.json", "packages-lock.json",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd",
 }
 MANDATORY = sorted({
     *(f"**/*.{ext}" for ext in EXTENSIONS), *(f"**/{name}" for name in NAMES),
     *(f"**/{name}/**" for name in EXCLUDED_DIRS),
-    f"**/{REVIEW_TOOL_DIR}/**", "**/*.map", "**/*.min.js", "**/*.min.css", "**/.env*", "**/.env*/**",
+    f"**/{REVIEW_TOOL_DIR}/**", "**/*.map", "**/*.min.js", "**/*.min.css", "**/.env*", "**/.env*/**", "**/*.env",
     *(pattern for word in ("secret", "credential", "password", "privatekey", "private-key", "private_key")
       for pattern in (f"**/*{word}*", f"**/*{word}*/**")),
 })

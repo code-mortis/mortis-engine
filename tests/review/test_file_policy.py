@@ -32,3 +32,14 @@ def test_review_tool_pattern_stays_published_for_component_globs():
     assert pattern in file_policy.MANDATORY
     assert planning.rule_matches("src/.aireview/x.py", pattern)
     assert not planning.rule_matches(".github/actions/code-review/action.yml", pattern)
+
+
+@pytest.mark.parametrize("path", ["deploy/id_rsa", "id_dsa", "keys/id_ecdsa", "id_ed25519", ".netrc", "home/.npmrc",
+                                  ".pypirc", ".pgpass", "web/.htpasswd", "ops/prod.env", "ops/prod.env.in"])
+def test_extensionless_secret_files_are_mandatory_exclusions(path):
+    assert file_policy.excluded(path)
+
+
+@pytest.mark.parametrize("path", ["src/environment.py", "src/id_rsa.py", "docs/env.md", "src/dotenv.ts"])
+def test_secret_file_names_leave_similar_source_eligible(path):
+    assert not file_policy.excluded(path)
