@@ -75,8 +75,11 @@ A resumed review keeps the test selection it started with. Tests are never execu
 
 `[review].review_sensitivity` is `low_noise`, `balanced` (default) or `broad`.
 With `low_noise`, each confirmed candidate gets a second assessment that tries
-to refute it, so assessment uses more requests and budget. A resumed review keeps
-the PR prompt version it started with.
+to refute it, so assessment uses more requests and budget. At every sensitivity,
+new reviews also report low-severity issues in the changed code, such as style,
+naming, test and documentation problems. Use the finding severity to separate them
+from defects. A resumed review keeps the PR prompt version and the reporting scope
+it started with.
 
 ## Subsequent branch reviews
 
@@ -155,9 +158,10 @@ enable it or increase limits as an implicit recovery step.
 Docker is optional for review graph context; Trivy is required for scans.
 `mortis graph build` builds the pinned parser image and can download build
 dependencies. The image (currently `mortis-engine-parser:0.1.5`) bundles the
-file policy. After an upgrade that changes the image or the file policy, as in
-Engine 0.1.11, rerun the build before using graph context. A stale image leaves
-graph context unavailable when a review contains a newly eligible file.
+file policy. After an upgrade that changes the image, as in Engine 0.1.17, or the
+file policy, as in Engine 0.1.11, rerun the build before using graph context.
+Graph context is unavailable until the current image exists. A stale image with
+the same name leaves it unavailable when a review contains a newly eligible file.
 `mortis review --graph ...` uses the isolated parser. A review can
 use available graph facts when coverage is incomplete and resume with saved
 graph context when present. Do not enable networking, host mounts, inherited
