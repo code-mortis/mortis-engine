@@ -26,6 +26,8 @@ SOURCE_TOOL_POLICY = "bounded-search/v3"
 SOURCE_CODE_POLICY = "selected-lines/v1"
 DISCOVERY_RESULT_POLICY = "discovery-results/v1"
 VALIDATION_RECOVERY_POLICY = "split-units/v1"  # absent in plans saved before the split existed
+# An invalid result after the last source round still gets its one repair; absent in older plans.
+FINAL_REPAIR_POLICY = "final-repair/v1"
 MAX_READ_BYTES = 64 * 1024
 MAX_REPAIR_DRAFT_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 20_000_000

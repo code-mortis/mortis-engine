@@ -67,6 +67,8 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
             request = batch.request.model_copy(update={"session_id": session_id})
             sources, supporting, notices = list(batch.sources), [], []
             rounds, repairs = 0, 0
+            limit = engine.ROUNDS[batch.options["effort"]]
+            final_repair = batch.options.get("_final_repair_policy", engine.FINAL_REPAIR_POLICY) is not None
             candidate_draft = None
             candidate_diagnostics = None
             while True:
@@ -80,14 +82,14 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                         return engine._recovery_batches(batch, request, sources, batch.key)
                     if (exc.code == "malformed_response" and exc.usage.total_tokens is not None
                             and not exc.consumption_unknown and not recovered and repairs < 1
-                            and rounds < engine.ROUNDS[batch.options["effort"]] and not cancelled()):
+                            and (rounds < limit or final_repair) and not cancelled()):
                         # An unparsable result gets the single repair a schema-invalid result gets;
                         # the raw response is never replayed or stored.
                         rounds += 1
                         repairs += 1
                         request = engine._next_request(batch, supporting, notices,
-                            remaining_source_rounds=engine.ROUNDS[batch.options["effort"]] - rounds,
-                            allow_source_reads=rounds < engine.ROUNDS[batch.options["effort"]], repair=True,
+                            remaining_source_rounds=max(0, limit - rounds),
+                            allow_source_reads=rounds < limit, repair=True,
                             validation=engine.MALFORMED_FEEDBACK, candidate_draft=candidate_draft)
                         request = request.model_copy(update={"session_id": session_id})
                         continue
@@ -101,7 +103,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     return
                 try:
                     if response.tool_calls:
-                        if recovered or rounds >= engine.ROUNDS[batch.options["effort"]]:
+                        if recovered or rounds >= limit:
                             fail(batch, "source_round_limit")
                             return
                         result, additional = await asyncio.to_thread(engine.read_sources, response.tool_calls,
@@ -121,7 +123,9 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                 except ReviewStopped:
                     raise
                 except ValueError as exc:
-                    if recovered or (not response.tool_calls and repairs >= 1) or rounds >= engine.ROUNDS[batch.options["effort"]]:
+                    # Source reads may use every round; the final result keeps its single repair.
+                    at_limit = rounds >= limit and not (final_repair and not response.tool_calls)
+                    if recovered or (not response.tool_calls and repairs >= 1) or at_limit:
                         if (batch.options.get("_validation_recovery_policy", engine.VALIDATION_RECOVERY_POLICY)
                                 and not recovered and not response.tool_calls and len(batch.units) > 1
                                 and response.usage.total_tokens is not None and not cancelled()):
@@ -155,8 +159,8 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                         fail(batch, "repair_context_limit")
                         return
                 request = engine._next_request(batch, supporting, notices,
-                    remaining_source_rounds=engine.ROUNDS[batch.options["effort"]] - rounds,
-                    allow_source_reads=rounds < engine.ROUNDS[batch.options["effort"]],
+                    remaining_source_rounds=max(0, limit - rounds),
+                    allow_source_reads=rounds < limit,
                     repair=feedback is not None, validation=feedback or candidate_diagnostics, candidate_draft=candidate_draft)
                 request = request.model_copy(update={"session_id": session_id})
 
