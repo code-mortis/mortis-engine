@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- A security scan no longer marks a finding as resolved in the same scan that confirms it again. Before, AI analysis that confirmed an earlier scanner finding kept that finding's old `fixed` verdict, so the scan resolved it and left it out of the grade.
+- A security scan no longer reports complete when two files differ only in letter case or Unicode normalization, for example `infra/Main.tf` and `infra/main.tf`. On a case-insensitive file system, such as the macOS default, one file replaced the other and Trivy checked only one. Mortis now scans neither file and reports each path as a problem, so the scan is partial on every platform.
+- An empty `XDG_STATE_HOME` no longer stops security scans. Scans now use `~/.local/state`, as reviews do.
+- `mortis connect` rejects an API key shorter than 8 characters. Mortis removes every occurrence of the key from source and reports, so a short placeholder such as `x` changed file paths like `src/index.ts` and caused requests to be withheld. Use a placeholder of at least 8 characters for a local provider without authentication.
+- `mortis review --preview` rejects run limits that a preview does not use, such as `--token-budget` and `--timeout-seconds`. Before, the preview ignored them without a message. `--max-files` still applies.
+- The text review report shows reviewed and reused files separately, for example `Coverage: 0 reviewed, 12 reused, of 12 files.` Before, a `--skip-unchanged` review showed `0/12 files fully reviewed`. JSON is unchanged.
+- When `--output` export fails, `mortis review` and `mortis scan` now print the report on stdout first. The exit code stays 1 and stderr still names the saved run.
+- A new `mortis summary` report records the reviewed head commit in `ref` instead of `HEAD`. Resumed summary runs keep their saved `ref`.
+- The documentation now states that exit code 2 also means a command usage error, with a usage message on stderr and no JSON on stdout.
+- The package now declares macOS and Linux as its supported platforms. Reviews and scans do not support Windows yet.
+- Reviews now exclude credential-like files without a usual extension: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.htpasswd` and `*.env`.
+- Working-tree reviews honor the default global Git ignore file (`~/.config/git/ignore`). A custom `core.excludesFile` is not read.
+- A recurring review finding that was resolved is reopened.
+- A summary request loads credentials when all selected files fail planning.
+- A review whose time limit expires during planning now saves a failed `deadline` report. Before, the run kept no report and could not be resumed.
+- An untracked file with an invalid path is excluded instead of stopping the review.
+
 ## 0.1.17 - 2026-12-09
 
 - A discovery result that fails validation, or cannot be parsed, after the model has used every source round now still gets its one repair request. The repair request offers no source tools. Before, the file failed with `invalid_result` or `malformed_response`, and every finding in that result was lost, even when only one finding had a wrong line range. Models that read much source, for example GPT-6.2 Sol, reached this limit often. New review plans record `final_repair_policy = "final-repair/v1"`; a run started before the upgrade keeps the earlier behavior on `--resume`, and the first incremental or unchanged-tree comparison after upgrading runs in full.

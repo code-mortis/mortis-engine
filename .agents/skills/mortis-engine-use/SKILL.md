@@ -53,8 +53,8 @@ Replace the scope flags for the other modes. Inspect `selected_files`,
 or large. Unreadable files, including files over 20 MB, can appear as per-file
 errors alongside planned files. A preview estimates the full scope and initial
 batches without consulting previous runs. It rejects `--connection`, `--resume`,
-`--graph`, `--progress`, `--output`, `--concurrency`, `--second-pass` and the
-incremental or unchanged-review flags.
+`--graph`, `--progress`, `--output`, `--concurrency`, `--second-pass`, the
+incremental or unchanged-review flags and run limits other than `--max-files`.
 
 Branch, staged and working-tree previews can include `affected_callers` when
 eligible files were deleted or renamed. Inspect the planned caller ranges and
@@ -108,6 +108,11 @@ or treating every nonzero exit as an empty result.
 | `2` | Partial analysis or review file-limit/waived coverage; inspect retained results |
 | `1` | Failure; inspect stderr and any returned report |
 | `130` | CLI cancellation |
+
+Exit `2` also means a command usage error, such as an unknown flag or an invalid
+flag value: stderr shows a usage message and stdout has no JSON. An unsupported
+flag combination returns `1`. If `--output` export fails, stdout keeps the report,
+stderr names the saved run and the exit code is `1`.
 
 Preview uses `2` for a scope limit, file errors or bounded caller discovery that
 left coverage incomplete. Successful export returns `0` even for a partial
