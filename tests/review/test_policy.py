@@ -70,7 +70,8 @@ def test_resume_keeps_the_saved_prompt_version(repo, tmp_path_factory, monkeypat
     reporting = json.loads(batch.request.messages[0].content)["reporting_policy"]
     assert batch.prompt_version == ("mortis-pr-prompt/v2" if legacy else engine.PROMPT_VERSION)
     assert ("Report only concrete introduced defects" in unit.rule) == legacy
-    assert batch.request.instructions.startswith(engine.V2_INSTRUCTIONS if legacy else engine.INSTRUCTIONS)
+    current = engine.INSTRUCTIONS.replace(engine.STYLE_SENTENCE, engine.SCOPE_SENTENCE)
+    assert batch.request.instructions.startswith(engine.V2_INSTRUCTIONS if legacy else current)
     assert ("a reachable trigger" in reporting) == legacy
     assert ("Report likely defects" in reporting) != legacy
 

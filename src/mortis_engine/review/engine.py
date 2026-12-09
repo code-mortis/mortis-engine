@@ -55,6 +55,12 @@ INSTRUCTIONS = (
     "Write findings, triggers and consequences in the requested language. Do not report style preferences "
     "or optional improvements. Return only the requested structured result."
 )
+STYLE_SENTENCE = "Do not report style preferences or optional improvements. "
+# Runs pinned to policy.REVIEW_SCOPE_POLICY replace STYLE_SENTENCE in the current prompt.
+SCOPE_SENTENCE = (
+    "Also report low-severity issues in the changed code, including style, formatting, naming, readability, "
+    "maintainability, test, documentation and accessibility problems. "
+)
 
 
 class EvidenceSelection(StrictModel):
@@ -310,6 +316,8 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
                 continue
             raise
         instructions = INSTRUCTIONS if prompt_version == PROMPT_VERSION else V2_INSTRUCTIONS
+        if prompt_version == PROMPT_VERSION and policy.review_scope(options):
+            instructions = instructions.replace(STYLE_SENTENCE, SCOPE_SENTENCE)
         if has_affected:
             instructions += (
                 " affected_triggers describe pinned deletions or renames linked to possible caller sites. "

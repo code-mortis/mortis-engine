@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reviews now also report low-severity issues in the changed code: style, formatting, naming, readability, maintainability, test, documentation and accessibility problems. Before, discovery was told not to report style preferences or optional improvements, and assessment rejected them. Assessment now confirms such an issue when the current source verifies it. Speculation stays excluded at every sensitivity. Reviews therefore publish more findings and use more tokens. On the ReviewBench dev set (12 PRs, 126 golden issues, `muse-spark-1.3-contributor`), an earlier form of this change raised recall from 20 to 30 golden issues in each of two runs, and precision stayed at 76–81%. That form still excluded pure personal preferences; this release does not.
+- New review plans record the review scope policy (`review-scope/v1`). A run started before the upgrade keeps its original scope on `--resume`, and the first incremental or unchanged-tree comparison after upgrading runs in full.
 - Code graph extraction now reads valid syntax that the pinned Tree-sitter grammars reject. Before, such files were reported as partly parsed, and the declarations around the error could be missing from the graph. The newest grammar releases do not fix these cases yet. Covered syntax:
   - JSX (`.jsx`, `.tsx`): a bare `&` in a quoted attribute, for example `<Link to="/?a=1&b=2">`.
   - TypeScript: `export type * from`, `in`/`out` variance annotations, `interface A extends import("x").B`, escapes in template literal types, `global { }` inside `declare module`, anonymous `export default function` overload signatures, and keywords such as `abstract` used as property names.
