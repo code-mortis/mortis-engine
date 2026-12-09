@@ -160,7 +160,7 @@ def test_base_evidence_preserves_exclusion_rename_binary_and_symlink_boundaries(
     head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value\n"})
     run = run_for(base, head, exclusions="private/**")
     with source.local_repository(repo) as (isolated, env):
-        context = assessment.build_context(isolated, env, env, run, candidate(head),
+        context = assessment.build_context(isolated, env, run, candidate(head),
                                            {"findings": [], "prior_candidates": []}, lambda: False)
         with pytest.raises(ValueError):
             assessment.expand_base_context(isolated, env, run, context, [path], lambda: False)
@@ -185,7 +185,7 @@ def test_saved_legacy_context_reused_without_rebuilding_or_changing_schema(repo,
     sha = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value\n"})
     run = run_for(sha, sha, _assessment_attribution=None)
     with source.local_repository(repo) as (isolated, env):
-        context = assessment.build_context(isolated, env, env, run, candidate(sha),
+        context = assessment.build_context(isolated, env, run, candidate(sha),
                                            {"findings": [], "prior_candidates": []}, lambda: False)
     saved = copy.deepcopy(context)
     session = Session(lambda stage, supplied: decision(evidence=[selected(supplied)]))
@@ -208,7 +208,7 @@ def test_base_source_limits_count_revision_pairs_and_context_bytes(repo, monkeyp
     head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value\n"})
     run = run_for(base, head)
     with source.local_repository(repo) as (isolated, env):
-        context = assessment.build_context(isolated, env, env, run, candidate(head),
+        context = assessment.build_context(isolated, env, run, candidate(head),
                                            {"findings": [], "prior_candidates": []}, lambda: False)
         context["sources"]["current"].update({f"file{i}.py": "pass\n" for i in range(99)})
         with pytest.raises(ValueError, match="100-source-file"):

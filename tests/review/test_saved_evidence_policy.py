@@ -223,7 +223,7 @@ def test_saved_assessment_restores_policy_for_requested_tests(repo, integration,
     with source.local_repository(repo) as (isolated, env):
         run = workflows._run({"base_sha": base, "head_sha": head},
             {**options, "_evidence_policy": policy, "_assessment_attribution": None}, session)
-        context = workflows.assessment.build_context(isolated, env, env, run, proposal,
+        context = workflows.assessment.build_context(isolated, env, run, proposal,
             {"findings": [], "prior_candidates": []}, lambda: False)
         value = {"options": options, "workflow_kind": "review", "candidate": proposal,
                  "task_key": planning.fingerprint(proposal),

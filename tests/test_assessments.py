@@ -860,3 +860,32 @@ def test_missing_retained_object_blocks_listing_and_execution(local, monkeypatch
     with pytest.raises(ValueError, match="evidence is unavailable"):
         operations.retry_assessment(repo, run_id=parent, candidate_id="candidate-fixture", connection=CONNECTION,
                                     get_credentials=lambda: pytest.fail("credentials read"))
+
+
+@pytest.mark.parametrize(("prior", "expected"), [("resolved", "open"), ("dismissed", "dismissed")])
+def test_retried_review_finding_reopens_resolved_history(prior, expected):
+    value = {"workflow_kind": "review", "candidate": {"path": "app.py"},
+             "context": {"history": [{"id": "finding-1", "status": prior}]}}
+    result = {"verdict": "confirmed", "finding_id": "finding-1", "suggestion_supported": True}
+    assert assessments._finding(value, "candidate-1", result)["status"] == expected
+
+
+def test_retention_packs_only_when_a_call_adds_objects(local, monkeypatch):
+    repo, base, head = local
+    packs, git_call = [], source.git
+
+    def counted(repo, env, *args, **kwargs):
+        if args[0] == "pack-objects":
+            packs.append(set(kwargs["input_bytes"].decode().split()))
+        return git_call(repo, env, *args, **kwargs)
+
+    monkeypatch.setattr(assessments.source, "git", counted)
+    value = {"workflow_kind": "review", "base_sha": base, "head_sha": head, "options": RepoSettings().model_dump()}
+    with History(repo) as history, source.local_repository(repo) as (isolated, env):
+        session = SimpleNamespace(history=history)
+        first = assessments._retain(session, isolated, env, [base], value)
+        assert assessments._retain(session, isolated, env, [base], value) == first
+        assert len(packs) == 1
+        both = assessments._retain(session, isolated, env, [base, head], value)
+        assert len(packs) == 2 and packs[1] == set(both) > set(first)
+        assert assessments._retain(session, isolated, env, [head], value) and len(packs) == 2

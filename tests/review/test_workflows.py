@@ -116,7 +116,7 @@ def test_verification_requires_both_revisions_and_changed_cause(repo):
     session = Session(respond)
     with source.local_repository(repo) as (isolated, env):
         result = asyncio.run(workflows.verify(isolated, env, old, current, RepoSettings().model_dump(), session))
-        context = verification.build_context(isolated, env, env, candidate(original), original, current,
+        context = verification.build_context(isolated, env, candidate(original), original, current,
                                              RepoSettings().model_dump(), lambda: False, base_sha=current)
         unsupported = respond("verification", evidence.prepare(context, verification.output_schema())[0])
         supplied, _, history = evidence.prepare(context, verification.output_schema())
@@ -318,6 +318,72 @@ def test_duplicate_preserves_dismissed_identity_and_omits_fix_prompt(repo):
     assert result["findings"][0]["status"] == "dismissed"
     assert result["candidates"][0]["finding_id"] == "retained"
     assert result["fix_prompts"] == ""
+
+
+def test_confirmed_duplicate_of_resolved_finding_reopens_it(repo):
+    base = commit(repo, {"app.py": "def inverse(value):\n    return value\n"})
+    head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value\n"})
+    previous = {"head_sha": base, "findings": [{**candidate(base), "id": "retained", "status": "resolved"}]}
+
+    def respond(stage, context):
+        if stage == "assessment":
+            return decision(relationship="duplicate", finding_id=context["history"][0]["id"],
+                            history_explanation="Same cause and zero input", evidence=[selected(context)])
+        return {"narrative": "Changes math", "groups": []}
+
+    with source.local_repository(repo) as (isolated, env):
+        result = asyncio.run(workflows.postprocess(isolated, env, report(base, head),
+                    RepoSettings().model_dump(), Session(respond), history=[previous]))
+    assert result["findings"][0]["id"] == "retained"
+    assert result["findings"][0]["status"] == "open"
+
+
+def test_scheduling_shares_one_rename_map_per_postprocess(repo, monkeypatch):
+    base = commit(repo, {"app.py": "def inverse(value):\n    return value\n", "other.py": "def divide(value):\n    return value\n"})
+    head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value\n", "other.py": "def divide(value):\n    return 2 / value\n"})
+    previous = {"head_sha": base, "findings": [{**candidate(base), "id": "retained", "status": "open"}]}
+    maps, original = [], workflows._independent_batch
+
+    def observed(*args, **kwargs):
+        maps.append(kwargs["renamed"])
+        return original(*args, **kwargs)
+
+    def respond(stage, context):
+        if stage == "assessment":
+            return decision(evidence=[selected(context, path=context["finding"]["path"])])
+        return {"narrative": "Changes math", "groups": []}
+
+    monkeypatch.setattr(workflows, "_independent_batch", observed)
+    input_report = report(base, head)
+    input_report["findings"].append({**candidate(head), "path": "other.py", "existing_code": "    return 2 / value"})
+    with source.local_repository(repo) as (isolated, env):
+        asyncio.run(workflows.postprocess(isolated, env, input_report, RepoSettings().model_dump(),
+                                          Session(respond), history=[previous]))
+    assert maps and all(value is maps[0] for value in maps)
+    assert maps[0] == {base: {}}
+
+
+def test_shared_rename_map_runs_one_history_diff_across_scheduling_calls(repo, monkeypatch):
+    base = commit(repo, {"a.py": "x = 1\n", "b.py": "y = 2\n"})
+    head = commit(repo, {"a.py": "x = 3\n"})
+    previous = {"findings": [{"id": "old", "sha": base, "snapshot": {"path": "a.py"}, "assessment": None,
+                              "fingerprint": "old"}],
+                "prior_candidates": []}
+    rows = [(0, {"path": "a.py", "source_sha": head}, "a"), (1, {"path": "b.py", "source_sha": head}, "b")]
+    calls, git = [], source.git
+
+    def counted(repo, env, *args, **kwargs):
+        calls.append(args[0])
+        return git(repo, env, *args, **kwargs)
+
+    monkeypatch.setattr(assessment.git_source, "git", counted)
+    current = {"base_sha": base, "head_sha": head, "coverage": {}}
+    renamed = {}
+    with source.local_repository(repo) as (isolated, env):
+        run = workflows._run(current, RepoSettings().model_dump(), Session(lambda *args: {}))
+        for _ in range(2):
+            workflows._independent_batch(isolated, env, run, rows, previous, 2, renamed=renamed)
+    assert calls.count("diff") == 1 and renamed == {base: {}}
 
 
 def test_assessment_progress_counts_verdicts_failures_and_unique_findings(repo, monkeypatch):
