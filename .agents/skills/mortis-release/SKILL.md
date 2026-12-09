@@ -59,8 +59,7 @@ package bundles the end-user `mortis-engine-use` skill.
   every document. Keep source exclusions, private state, pinned revisions,
   partial coverage and unknown usage accurately described.
 - Synchronize the affected guides under `src/content/docs/docs/engine/` in
-  `mortis-site`. Review the checked-release references in the docs index and
-  the Engine setup example on the homepage. Preserve existing guide URLs and
+  `mortis-site`. Review the Engine setup example on the homepage. Preserve existing guide URLs and
   heading bookmarks. Update the navigation and bookmark mapping when a route or
   heading moves. The surface map identifies the owning files.
 - Treat the Engine, Action and App versions independently. If an Engine change

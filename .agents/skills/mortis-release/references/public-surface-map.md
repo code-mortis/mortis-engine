@@ -35,7 +35,7 @@ that checkout. Use the current per-product guides as the canonical pages.
 
 | Engine change | Site files to inspect |
 | --- | --- |
-| Engine index and checked release references | `src/content/docs/docs/engine/index.mdx`, `src/content/docs/docs/index.mdx` |
+| Engine index | `src/content/docs/docs/engine/index.mdx` |
 | CLI installation, connection and skill installation | `src/content/docs/docs/engine/cli.md` |
 | Review scopes, incremental reviews and diff questions/descriptions | `src/content/docs/docs/engine/reviews.md` |
 | Trusted revision configuration and examples | `src/content/docs/docs/engine/configuration.md` |
