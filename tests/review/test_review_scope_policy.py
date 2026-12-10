@@ -93,3 +93,25 @@ def test_resume_keeps_the_saved_review_scope(repo, tmp_path_factory, monkeypatch
     scoped = saved_policy == "current"
     assert (engine.SCOPE_SENTENCE in batch.request.instructions) == scoped
     assert (engine.STYLE_SENTENCE in batch.request.instructions) != scoped
+
+
+def test_new_low_noise_run_keeps_the_original_scope(repo, tmp_path_factory, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("review-scope-state")))
+    base = commit(repo, {"app.py": "result = 1\n"})
+    head = commit(repo, {"app.py": "result = 1 / 0\n"})
+    prepared = []
+    original = engine.prepare_batches
+
+    def capture(*args, **kwargs):
+        prepared.extend(original(*args, **kwargs))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(engine, "prepare_batches", capture)
+    with pytest.raises(KeyboardInterrupt):
+        service.review_commits(repo, base=base, head=head, connection=CONNECTION, get_credentials=dict,
+                               overrides={"review_sensitivity": "low_noise"})
+    with History(repo) as history:
+        assert json.loads(history.row(history.list()[0]["id"])["plan"])["review_scope_policy"] is None
+    batch, = prepared
+    assert engine.STYLE_SENTENCE in batch.request.instructions
+    assert engine.SCOPE_SENTENCE not in batch.request.instructions

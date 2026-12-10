@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A new review with `review_sensitivity = "low_noise"` no longer reports low-severity issues such as style and formatting. Before, the prompt told the model to exclude minor consequences and also said that low-severity issues were in scope. Saved runs keep the scope they started with.
 - Scans now require Trivy 0.77.0. Upgrade Trivy before the next `mortis scan`.
 - Security scans work again for Go repositories. Trivy lists a Go main module without a version, and Mortis rejected the whole report. A dependency without a version now makes coverage partial and no longer fails the scan.
 - Trivy's notice that a severity came from another vendor no longer makes a scan partial. Other Trivy warnings still do.

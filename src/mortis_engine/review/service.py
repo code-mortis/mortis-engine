@@ -160,6 +160,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "max_files": 1000, "max_file_bytes": 1048576, "max_source_bytes": 8388608,
                 }), strict=True).model_dump()
             settings.apply_overrides(options, overrides)
+            if not saved and options["review_sensitivity"] == "low_noise":
+                # Low noise excludes minor consequences, so its new runs keep the original scope.
+                options["_review_scope_policy"] = None
             if concurrency is not None:
                 options["concurrency"] = settings.RepoSettings.model_validate({"concurrency": concurrency}, strict=True).concurrency
             connection = effective_connection(connection, options)
