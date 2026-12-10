@@ -168,13 +168,19 @@ def supplied_history(supplied):
     """Remove exact repeats from the supplied history. A finding's snapshot repeats its assessment, and a
     candidate that became a supplied finding repeats that finding's proposal and assessment."""
     history = supplied.get("history", [])
-    assessments = [item["assessment"] for item in history if item.get("assessment")]
+
+    def repeated(candidate):
+        # A finding can blank an unsupported suggestion; such a candidate still holds text of its own.
+        return candidate.get("result") and any(
+            item.get("assessment") == candidate["result"]
+            and all(item["snapshot"].get(key) == value for key, value in candidate["snapshot"].items())
+            for item in history)
+
     return {**supplied,
             "history": [{**item, "snapshot": {key: value for key, value in item["snapshot"].items() if key != "assessment"}}
                         if item.get("assessment") and item["snapshot"].get("assessment") == item["assessment"] else item
                         for item in history],
-            "prior_candidates": [item for item in supplied.get("prior_candidates", [])
-                                 if not item.get("result") or item["result"] not in assessments]}
+            "prior_candidates": [item for item in supplied.get("prior_candidates", []) if not repeated(item)]}
 
 
 def related_history(repo, env, head, snapshot, previous, stopped, renamed=None):

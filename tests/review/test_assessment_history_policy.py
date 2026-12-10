@@ -27,14 +27,17 @@ def test_supplied_history_removes_only_exact_repeats():
         "prior_candidates": [
             {"id": "candidate-1", "snapshot": {"path": "app.py", "content": "x"}, "result": confirmed},
             {"id": "candidate-2", "snapshot": {"path": "app.py"}, "result": rejected},
-            {"id": "candidate-3", "snapshot": {"path": "app.py"}, "result": None}]}
+            {"id": "candidate-3", "snapshot": {"path": "app.py"}, "result": None},
+            # Equal assessment, but the finding does not hold this proposal text.
+            {"id": "candidate-4", "snapshot": {"path": "app.py", "content": "x", "suggestion_code": "y"},
+             "result": confirmed}]}
     before = json.dumps(supplied, sort_keys=True)
     result = assessment.supplied_history(supplied)
     assert json.dumps(supplied, sort_keys=True) == before
     assert result["history"][0]["snapshot"] == {"path": "app.py", "content": "x"}
     assert result["history"][0]["assessment"] == confirmed
     assert result["history"][1:] == supplied["history"][1:]
-    assert [item["id"] for item in result["prior_candidates"]] == ["candidate-2", "candidate-3"]
+    assert [item["id"] for item in result["prior_candidates"]] == ["candidate-2", "candidate-3", "candidate-4"]
     assert result["finding"] == supplied["finding"]
 
 
@@ -49,7 +52,9 @@ def test_unknown_history_policy_fails_closed():
 def test_second_candidate_request_supplies_the_first_assessment_once(repo, marked):
     base = commit(repo, {"app.py": "def inverse(value):\n    return value\n"})
     head = commit(repo, {"app.py": "def inverse(value):\n    return 1 / value\n"})
-    second = {**candidate(head), "content": "Negative values are not handled"}
+    # No suggestion: an unsupported suggestion would be blanked in the finding and keep the candidate distinct.
+    first = {**candidate(head), "suggestion_code": ""}
+    second = {**first, "content": "Negative values are not handled"}
     seen = []
 
     def respond(stage, context):
@@ -61,14 +66,14 @@ def test_second_candidate_request_supplies_the_first_assessment_once(repo, marke
 
     session = Session(respond)
     options = {**RepoSettings().model_dump(), **(MARKED if marked else {})}
-    report = {"status": "completed", "base_sha": base, "head_sha": head, "findings": [candidate(head), second],
+    report = {"status": "completed", "base_sha": base, "head_sha": head, "findings": [first, second],
               "coverage": {"selected": [{"path": "app.py"}], "completed": [{"path": "app.py"}]}}
     with source.local_repository(repo) as (isolated, env):
         result = asyncio.run(workflows.postprocess(isolated, env, report, options, session))
     assert [row["result"]["verdict"] for row in result["candidates"]] == ["confirmed", "confirmed"]
     assert len(result["findings"]) == 2
-    first, later = seen
-    assert first["history"] == [] and first["prior_candidates"] == []
+    initial, later = seen
+    assert initial["history"] == [] and initial["prior_candidates"] == []
     established, = later["history"]
     assert established["assessment"]["cause"] == "Division lacks guard"
     assert established["snapshot"]["content"] == "Zero crashes division"
