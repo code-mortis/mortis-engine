@@ -336,6 +336,7 @@ def test_confirmed_duplicate_of_resolved_finding_reopens_it(repo):
                     RepoSettings().model_dump(), Session(respond), history=[previous]))
     assert result["findings"][0]["id"] == "retained"
     assert result["findings"][0]["status"] == "open"
+    assert (result["history"][0]["status"], result["history"][0]["observation"]) == ("open", "observed")
 
 
 def test_scheduling_shares_one_rename_map_per_postprocess(repo, monkeypatch):

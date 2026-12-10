@@ -9,6 +9,7 @@ import pytest
 from mortis_engine import findings, operations
 from mortis_engine.cli import main
 from mortis_engine.history import History, encode
+from mortis_engine.review import workflows
 from mortis_engine.security_scans.service import observe
 
 
@@ -150,6 +151,27 @@ def test_current_view_includes_retry_confirmations_without_rewriting_origin(repo
     findings.triage(repo, run_id=run, finding_id="retry-issue", state="dismissed", version=0, reason="Covered elsewhere")
     with History(repo) as history:
         assert history.row(run)["report"] == original
+
+
+@pytest.mark.parametrize("verified_head", ["fixed-here", "older"])
+def test_a_carried_resolution_cannot_hide_a_retry_that_reopened_the_finding(repo, verified_head):
+    issue = {"id": "issue", "path": "app.py", "content": "An issue", "severity": "high"}
+    with History(repo) as history:
+        def finish(kind, **report):
+            run = history.begin(kind, "main", {})
+            history.finish(run, report)
+            return run
+
+        parent = finish("review", head_sha="recurs-here", findings=[])
+        last = finish("review", head_sha="fixed-here", findings=[], history=[
+            {"id": "issue", "status": "resolved", "observation": "not_observed", "snapshot": issue,
+             "verification": {"verdict": "fixed", "head_sha": verified_head}}])
+        finish("assessment", parent_run_id=parent, finding={**issue, "status": "open", "source_sha": "recurs-here"})
+        reports = [findings.effective_report(history, run) for run in (parent, last)]
+    # Only a resolution that the carrying run itself verified is newer evidence.
+    expected = "resolved" if verified_head == "fixed-here" else "open"
+    assert findings.list_findings(repo, run_id=last)["findings"][0]["decision"] == expected
+    assert workflows._history(reports)["findings"][0]["status"] == expected
 
 
 def test_scan_history_includes_late_retry_of_older_scan(repo):

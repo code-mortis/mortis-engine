@@ -29,11 +29,19 @@ def _run(report, options, session):
                            report={"manifest": {"coverage": report.get("coverage", {})}})
 
 
+def stale_resolution(item, report, current):
+    """A carried resolution cannot undo a sibling run's or a retry's confirmed observation."""
+    return (current is not None and current.get("status", "open") == "open"
+            and item.get("status") == "resolved" and item.get("observation") == "not_observed"
+            and (item.get("verification") or {}).get("head_sha") != report.get("head_sha"))
+
+
 def _history(reports):
     findings, candidates = {}, []
     for report in reports:
         for item in report.get("history", []):
-            if item.get("id") and isinstance(item.get("snapshot"), dict):
+            if (item.get("id") and isinstance(item.get("snapshot"), dict)
+                    and not stale_resolution(item, report, findings.get(item["id"]))):
                 findings[item["id"]] = copy.deepcopy(item)
         for index, snapshot in enumerate(report.get("findings", [])):
             identity = snapshot.get("id")
@@ -486,7 +494,8 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
         result["stage_errors"].sort(key=lambda item: candidate_positions[item["candidate_id"]])
     observed = {item["id"] for item in result["findings"]}
     prior_ids = {item["id"] for item in _history(history)["findings"]}
-    result["history"] = [{**item, "observation": "observed" if item["id"] in observed else "not_observed"}
+    result["history"] = [{**item, "observation": "observed" if item["id"] in observed else "not_observed",
+                          **({"status": "open"} if item["id"] in observed and item["status"] == "resolved" else {})}
                          for item in previous["findings"] if item["id"] in prior_ids]
     if result.get("coverage", {}).get("selected") or result.get("affected_callers"):
         report_progress("summary")
