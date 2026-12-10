@@ -16,11 +16,11 @@
 - A new `mortis summary` report records the reviewed head commit in `ref` instead of `HEAD`. Resumed summary runs keep their saved `ref`.
 - The documentation now states that exit code 2 also means a command usage error, with a usage message on stderr and no JSON on stdout.
 - The package now declares macOS and Linux as its supported platforms. Reviews and scans do not support Windows yet.
-- Reviews now exclude credential-like files without a usual extension: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.htpasswd` and `*.env`.
+- Reviews now exclude credential-like files without a usual extension: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.htpasswd` and `*.env`. An earlier open finding in one of these files can no longer be verified; dismiss it with `mortis triage` after you check it.
 - Working-tree reviews honor the default global Git ignore file (`~/.config/git/ignore`). A `core.excludesFile` in your global Git configuration replaces it, as in Git.
 - A recurring review finding that was resolved is reopened.
 - A summary request loads credentials when all selected files fail planning.
-- A review whose time limit expires during planning now saves a failed `deadline` report. Before, the run kept no report and could not be resumed.
+- A review whose time limit expires during planning now saves a failed `deadline` report. Before, the run kept no report and could not be resumed. A run resumed after its time limit keeps the results it already validated and sends no new analysis requests.
 - An untracked file whose name Mortis cannot use, for example one with a backslash or the macOS `Icon\r` file, is excluded instead of stopping the review.
 
 ## 0.1.17 - 2026-12-09

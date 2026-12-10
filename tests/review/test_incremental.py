@@ -497,6 +497,31 @@ def test_deadline_during_planning_still_saves_a_deadline_report(repo, comparison
         assert history.report(report["run_id"])["status"] == "failed"
 
 
+def test_resume_after_the_time_limit_keeps_validated_results(repo, comparison_repo, provider, connection, monkeypatch):
+    requests, behavior = provider
+    behavior["report_finding"] = True
+    run_engine = service.engine.run
+
+    def interrupt(*args, **kwargs):
+        run_engine(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(service.engine, "run", interrupt)
+        review_commits(repo, base="main", connection=connection, get_credentials=dict, overrides={"timeout_seconds": 60})
+    assert requests["analysis"]
+    requests["analysis"].clear()
+    with History(repo) as history:
+        run_id = history.list()[0]["id"]
+        with history.db:
+            history.db.execute("UPDATE runs SET started = started - 3600")
+
+    report = review_local(repo, connection=connection, get_credentials=dict, resume=run_id)
+    assert requests["analysis"] == [] and paths(report, "completed") == comparison_repo
+    # Assessment needs a new request, which the expired limit refuses; the candidate stays visible.
+    assert report["status"] == "partial" and [row["status"] for row in report["candidates"]] == ["failed"]
+
+
 def test_resume_of_a_run_planned_before_key_files_were_excluded_never_sends_them(
         repo, comparison_repo, provider, connection, monkeypatch):
     commit(repo, {"deploy/id_rsa": "fixture key\n"})

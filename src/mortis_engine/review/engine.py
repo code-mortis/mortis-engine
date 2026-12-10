@@ -287,7 +287,7 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
         has_affected = any(unit.affected_triggers for unit in units)
         try:
             assigned, sources = source_context(units)
-        except ReviewStopped:
+        except (ReviewStopped, TimeoutError):
             raise
         except (ValueError, OSError):
             if has_affected and retry_smaller(units, "source_unavailable"):
@@ -819,7 +819,9 @@ def run(repo, env, plan, connection, options, credentials, *, stopped=lambda: Fa
         return stopped()
 
     try:
-        prepared = prepare_batches(plan, connection, options, credentials, stopped=preparing_stopped,
+        # A resumed run with saved results prepares its batches again to replay them; dispatch enforces the deadline.
+        prepared = prepare_batches(plan, connection, options, credentials,
+                                   stopped=stopped if getattr(session, "records", None) else preparing_stopped,
                                    graph_by_path=graph_by_path, source_tool_policy=source_tool_policy, repo=repo, env=env,
                                    prompt_version=options.get("_prompt_version", PROMPT_VERSION))
     except (TimeoutError, ReviewStopped) as exc:
