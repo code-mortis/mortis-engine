@@ -4,7 +4,14 @@ import pytest
 
 from mortis_engine import gateway
 from mortis_engine.history import History
-from mortis_engine.review import affected_callers, comparison, review_commits, review_local, service
+from mortis_engine.review import (
+    affected_callers,
+    comparison,
+    file_policy,
+    review_commits,
+    review_local,
+    service,
+)
 from mortis_engine.schemas import Response, Usage
 
 from .git_helpers import commit, git
@@ -488,3 +495,30 @@ def test_deadline_during_planning_still_saves_a_deadline_report(repo, comparison
     assert report["units"] and all(unit["error"] == "deadline" for unit in report["units"])
     with History(repo) as history:
         assert history.report(report["run_id"])["status"] == "failed"
+
+
+def test_resume_of_a_run_planned_before_key_files_were_excluded_never_sends_them(
+        repo, comparison_repo, provider, connection, monkeypatch):
+    commit(repo, {"deploy/id_rsa": "fixture key\n"})
+    kwargs = {"base": "main", "connection": connection, "get_credentials": dict}
+    requests, _ = provider
+    run_engine = service.engine.run
+
+    def interrupt(*args, **kwargs):
+        run_engine(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(file_policy, "VERSION", 3)
+        patch.setattr(file_policy, "PATH_PATTERNS", [p for p in file_policy.PATH_PATTERNS if p != "**/id_rsa"])
+        patch.setattr(service.engine, "run", interrupt)
+        review_commits(repo, **kwargs)
+    assert "deploy/id_rsa" in {unit["path"] for units in requests["analysis"] for unit in units}
+    requests["analysis"].clear()
+    with History(repo) as history:
+        run_id = history.list()[0]["id"]
+
+    report = review_local(repo, connection=connection, get_credentials=dict, resume=run_id)
+    assert report["status"] == "completed" and sorted(paths(report, "completed")) == comparison_repo
+    assert "deploy/id_rsa" in {row["path"] for row in report["excluded_files"]}
+    assert "deploy/id_rsa" not in {unit["path"] for units in requests["analysis"] for unit in units}
