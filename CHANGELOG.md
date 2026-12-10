@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Scans now require Trivy 0.77.0. Upgrade Trivy before the next `mortis scan`.
+- Security scans work again for Go repositories. Trivy lists a Go main module without a version, and Mortis rejected the whole report. A dependency without a version now makes coverage partial and no longer fails the scan.
+- Trivy's notice that a severity came from another vendor no longer makes a scan partial. Other Trivy warnings still do.
+- The locked dependencies are updated: botocore 1.44.22, cryptography 51.0.1, httpx 0.29.0 and idna 3.21. The code graph parser image uses the current Python 3.15 base image. Its Tree-sitter versions do not change, so an existing `mortis-engine-parser:0.1.5` image stays compatible.
 - A security scan no longer marks a finding as resolved in the same scan that confirms it again. Before, AI analysis that confirmed an earlier scanner finding kept that finding's old `fixed` verdict, so the scan resolved it and left it out of the grade.
 - A security scan no longer reports complete when two files differ only in letter case or Unicode normalization, for example `infra/Main.tf` and `infra/main.tf`. On a case-insensitive file system, such as the macOS default, one file replaced the other and Trivy checked only one. Mortis now scans neither file and reports each path as a problem, so the scan is partial on every platform.
 - An empty `XDG_STATE_HOME` no longer stops security scans. Scans now use `~/.local/state`, as reviews do.
@@ -13,11 +17,11 @@
 - The documentation now states that exit code 2 also means a command usage error, with a usage message on stderr and no JSON on stdout.
 - The package now declares macOS and Linux as its supported platforms. Reviews and scans do not support Windows yet.
 - Reviews now exclude credential-like files without a usual extension: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.htpasswd` and `*.env`.
-- Working-tree reviews honor the default global Git ignore file (`~/.config/git/ignore`). A custom `core.excludesFile` is not read.
+- Working-tree reviews honor the default global Git ignore file (`~/.config/git/ignore`). A `core.excludesFile` in your global Git configuration replaces it, as in Git.
 - A recurring review finding that was resolved is reopened.
 - A summary request loads credentials when all selected files fail planning.
 - A review whose time limit expires during planning now saves a failed `deadline` report. Before, the run kept no report and could not be resumed.
-- An untracked file with an invalid path is excluded instead of stopping the review.
+- An untracked file whose name Mortis cannot use, for example one with a backslash or the macOS `Icon\r` file, is excluded instead of stopping the review.
 
 ## 0.1.17 - 2026-12-09
 

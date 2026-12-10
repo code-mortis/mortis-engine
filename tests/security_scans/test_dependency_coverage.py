@@ -29,6 +29,34 @@ def test_dependency_coverage_requires_a_matching_parser_for_each_manifest():
     assert set(result["dependency_targets"]["nested/uv.lock"]) == {"uv"}
 
 
+def test_go_main_module_without_a_version_does_not_reject_the_report():
+    root = {"Name": "example.com/app", "Relationship": "root"}
+    dependency = {"Name": "golang.org/x/text", "Version": "v0.3.5"}
+    result = normalize(["go.mod"], target("go.mod", "gomod", Packages=[root, dependency]))
+    assert result["problems"] == []
+    assert [row["name"] for row in result["dependency_targets"]["go.mod"]["gomod"]] == ["golang.org/x/text"]
+    # A dependency without a version still leaves coverage incomplete.
+    result = normalize(["go.mod"], target("go.mod", "gomod", Packages=[root, {"Name": "golang.org/x/text"}]))
+    assert "Dependency target has incomplete package coordinates: go.mod" in result["problems"]
+
+
+@pytest.mark.parametrize(("stderr", "partial"), [
+    ("2026-12-09T20:59:30Z\tWARN\tUsing severities from other vendors for some vulnerabilities. Read https://trivy.dev", False),
+    ("2026-12-09T20:59:30Z\tWARN\tUsing severities from other vendors for some vulnerabilities.\nt\tWARN\tParse error", True),
+    ("2026-12-09T20:59:30Z\tERROR\tAnalysis failed", True),
+])
+def test_only_the_severity_source_notice_keeps_complete_coverage(tmp_path, monkeypatch, stderr, partial):
+    item = npm_snapshot(tmp_path)
+    item.root, item.stopped = tmp_path, lambda: False
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(scanner.shutil, "which", lambda *args, **kwargs: "/test/trivy")
+    monkeypatch.setattr(scanner, "offline_prefix", lambda: [])
+    monkeypatch.setattr(scanner, "command", lambda args, *unused: (
+        0, scanner.VERSION if "--version" in args else '{"SchemaVersion": 2}', stderr))
+    problems = scanner.trivy(item)["problems"]
+    assert any("warning or analysis error" in problem for problem in problems) is partial
+
+
 @pytest.mark.parametrize("filename", ["pylock.toml", "pylock.production.toml"])
 def test_dependency_coverage_recognizes_pep_751_lockfiles(filename):
     path = "nested/" + filename

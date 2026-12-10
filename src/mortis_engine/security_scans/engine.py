@@ -324,7 +324,7 @@ def target_path(item, value):
 
 
 def secret_material(item, path, raw):
-    """Trivy 0.76 censors Match; recover only the masked span at its byte offset."""
+    """Trivy censors Match; recover only the masked span at its byte offset."""
     data = item.read(path).encode()
     offset = raw.get("Offset", 0)
     if type(offset) is not int or not 0 <= offset < len(data):
@@ -475,8 +475,10 @@ def normalize_trivy(item, report):
             problems.append(f"Unsupported scanner result class for {path}")
         if raw_packages is not None and not isinstance(raw_packages, list):
             raise ValueError("Invalid Trivy package inventory")
-        packages = [{"name": package["Name"], "version": package["Version"],
-                     "id": package.get("Identifier", {}).get("PURL", "")} for package in raw_packages or []]
+        # Trivy lists the scanned project itself, for example a Go main module, without a version.
+        packages = [{"name": package["Name"], "version": package.get("Version", ""),
+                     "id": package.get("Identifier", {}).get("PURL", "")} for package in raw_packages or []
+                    if package.get("Version") or package.get("Relationship") not in {"root", "workspace"}]
         if (target_class == "lang-pkgs" and isinstance(target_type, str) and target_type
                 and raw_packages is not None and (packages or not row.get("Vulnerabilities"))):
             if all(isinstance(value, str) and value for package in packages for value in (package["name"], package["version"])):

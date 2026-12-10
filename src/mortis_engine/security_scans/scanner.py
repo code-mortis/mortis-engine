@@ -17,7 +17,9 @@ from mortis_engine.security import digest
 
 from .engine import normalize_trivy
 
-VERSION = "0.76.2"
+VERSION = "0.77.0"
+# A note about which vendor rated a severity; it says nothing about coverage.
+SEVERITY_NOTICE = "Using severities from other vendors for some vulnerabilities."
 
 
 def state_directory():
@@ -167,6 +169,6 @@ def trivy(item, timeout=300, stopped=lambda: False):
         "secret_policy": "all built-in rules; no repository configuration"}
     if not fresh:
         result["problems"].append("Vulnerability database is missing or older than 24 hours.")
-    if re.search(r"\b(?:WARN|ERROR|FATAL)\b", errors):
+    if any(re.search(r"\b(?:WARN|ERROR|FATAL)\b", line) for line in errors.splitlines() if SEVERITY_NOTICE not in line):
         result["problems"].append("Trivy reported a warning or analysis error; complete coverage is unestablished.")
     return result
