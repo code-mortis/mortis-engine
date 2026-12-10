@@ -2,14 +2,17 @@
 
 A new review runs one additional discovery pass on the units whose first pass nominated
 at least one candidate. This is the `candidates` selection, and it is the default.
+`mortis review --second-pass=candidates` selects it explicitly.
 `mortis review --second-pass` (or `--second-pass=all`) revisits every reviewed unit, and
 `--second-pass=off` disables the pass. The trusted committed configuration can set
-`[review].second_pass` to `"candidates"`, `true` or `false`, and Python callers can supply
+`[review].second_pass` to `"candidates"`, `true` (every reviewed unit, as `all`) or `false`
+(no pass, as `off`); it has no `"all"` or `"off"` string. Python callers can supply
 the same value in `overrides`. A review with `incremental` or `skip_unchanged` runs no
 second pass unless one is selected, because a second pass needs the full comparison.
 Resume uses the pinned configuration and saved overrides and rejects new overrides.
-Plans saved before this default continue with one discovery pass. Hosts that call
-`engine.run` with their own options get a second pass only when they set the option.
+Plans saved before this default continue with one discovery pass. The default applies to
+`mortis review` and the `review_*` Python entry points. Hosts that call `engine.run`
+directly with their own options get no second pass unless they set `second_pass`.
 
 The `candidates` selection limits the pass to units whose first pass nominated at least one candidate.
 Other units keep their first-pass result; those that shared a request with a revisited
