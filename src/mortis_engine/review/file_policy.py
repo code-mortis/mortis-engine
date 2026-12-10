@@ -20,7 +20,7 @@ KEY_SUFFIXES = {"pem", "key", "p12", "pfx"}
 # A key suffix part also matches variants such as "key~", "key1" or "key_old", but not "keyboard".
 KEY_PART = re.compile(rf"(?:{'|'.join(sorted(KEY_SUFFIXES))})(?![a-z])")
 # Copies of secret files that have no usual extension, such as "id_rsa_backup", ".netrc.bak" or "prod.env~".
-SECRET_COPY = re.compile(r"(?:(?<![a-z0-9])id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:netrc|npmrc|pypirc|pgpass|htpasswd|env))(?![a-z])")
+SECRET_COPY = re.compile(r"(?:(?<![a-z0-9])(?:id_(?:rsa|dsa|ecdsa|ed25519)|netrc|npmrc|pypirc|pgpass|htpasswd)|\.env)(?![a-z])")
 # Program source extensions that may end a name with a key part (api.key.ts). Data and text formats are left out.
 SOURCE_SUFFIXES = set((
     "py pyi js jsx ts tsx mjs cjs java kt kts scala groovy go rs rb php swift c h cpp cc cxx hpp hxx cs "
@@ -38,7 +38,7 @@ NAMES = {
 MANDATORY = sorted({
     *(f"**/*.{ext}" for ext in EXTENSIONS), *(f"**/{name}" for name in NAMES),
     *(f"**/{name}/**" for name in EXCLUDED_DIRS),
-    f"**/{REVIEW_TOOL_DIR}/**", "**/*.map", "**/*.min.js", "**/*.min.css", "**/.env*", "**/.env*/**", "**/*.env",
+    f"**/{REVIEW_TOOL_DIR}/**", "**/*.map", "**/*.min.js", "**/*.min.css", "**/.env*", "**/.env*/**", "**/*.env", "**/*.env/**",
     *(pattern for word in ("secret", "credential", "password", "privatekey", "private-key", "private_key")
       for pattern in (f"**/*{word}*", f"**/*{word}*/**")),
 })

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -53,7 +54,7 @@ def test_affected_caller_redacts_complete_blobs_before_selecting_source(repo):
         assert comment["existing_code"] == invoke
 
 
-@pytest.mark.parametrize("reason", ["provider_context", "source_unavailable"])
+@pytest.mark.parametrize("reason", ["provider_context", "source_unavailable", "source_timeout"])
 def test_unavailable_affected_context_preserves_primary_review(repo, monkeypatch, reason):
     script = "scripts/charge.sh"
     app = "payments.py"
@@ -82,7 +83,7 @@ def test_unavailable_affected_context_preserves_primary_review(repo, monkeypatch
 
             def read(*args):
                 if args[3] == script:
-                    raise ValueError("Fixture source unavailable")
+                    raise (TimeoutError if reason == "source_timeout" else ValueError)("Fixture source unavailable")
                 return entry(*args)
 
             monkeypatch.setattr(planning, "_entry", read)
@@ -98,6 +99,16 @@ def test_unavailable_affected_context_preserves_primary_review(repo, monkeypatch
         assert "affected_triggers" not in unit and "live = True" in unit["diff"]
         assert caller_only.units[0].key == expected_sites[unchanged]
         assert caller_only.request is None and caller_only.error
+
+        if reason != "provider_context":
+            def expired():
+                raise TimeoutError("Fixture deadline")
+
+            # An expired review deadline stops preparation instead of omitting the caller-only source.
+            callers = replace(plan, batches=[[unit for unit in plan.units if unit.key == expected_sites[unchanged]]])
+            with pytest.raises(TimeoutError, match="Fixture deadline"):
+                engine.prepare_batches(callers, connection, options, {}, repo=snap.repo, env=snap.env, stopped=expired)
+            reason = "source_unavailable"
 
         state, report, _ = engine._report(plan, [primary, caller_only], {
             expected_sites[app]: {"status": "completed", "comments": []},

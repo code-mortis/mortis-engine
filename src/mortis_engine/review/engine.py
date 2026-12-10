@@ -287,9 +287,10 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
         has_affected = any(unit.affected_triggers for unit in units)
         try:
             assigned, sources = source_context(units)
-        except (ReviewStopped, TimeoutError):
+        except ReviewStopped:
             raise
         except (ValueError, OSError):
+            stopped()  # Raises again for an expired deadline; a slow Git read only omits its source.
             if has_affected and retry_smaller(units, "source_unavailable"):
                 continue
             raise
