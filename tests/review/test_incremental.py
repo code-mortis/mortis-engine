@@ -536,6 +536,7 @@ def test_resume_of_a_run_planned_before_key_files_were_excluded_never_sends_them
     with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
         patch.setattr(file_policy, "VERSION", 3)
         patch.setattr(file_policy, "PATH_PATTERNS", [p for p in file_policy.PATH_PATTERNS if p != "**/id_rsa"])
+        patch.setattr(file_policy, "key_file", lambda name: False)
         patch.setattr(service.engine, "run", interrupt)
         review_commits(repo, **kwargs)
     assert "deploy/id_rsa" in {unit["path"] for units in requests["analysis"] for unit in units}

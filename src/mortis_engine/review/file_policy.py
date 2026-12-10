@@ -19,6 +19,8 @@ EXTENSIONS = (
 KEY_SUFFIXES = {"pem", "key", "p12", "pfx"}
 # A key suffix part also matches variants such as "key~", "key1" or "key_old", but not "keyboard".
 KEY_PART = re.compile(rf"(?:{'|'.join(sorted(KEY_SUFFIXES))})(?![a-z])")
+# Copies of secret files that have no usual extension, such as "id_rsa_backup", ".netrc.bak" or "prod.env~".
+SECRET_COPY = re.compile(r"(?:(?<![a-z0-9])id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:netrc|npmrc|pypirc|pgpass|htpasswd|env))(?![a-z])")
 # Program source extensions that may end a name with a key part (api.key.ts). Data and text formats are left out.
 SOURCE_SUFFIXES = set((
     "py pyi js jsx ts tsx mjs cjs java kt kts scala groovy go rs rb php swift c h cpp cc cxx hpp hxx cs "
@@ -70,9 +72,11 @@ def template_source_path(path):
 
 
 def key_file(name):
-    """Fail closed: a key part is excluded unless a program source extension ends the name."""
-    suffixes = name.lower().split(".")[1:]
-    return any(KEY_PART.match(part) for part in suffixes) and suffixes[-1] not in SOURCE_SUFFIXES
+    """Fail closed: a key or secret file copy is excluded unless a program source extension ends the name."""
+    name = name.lower()
+    suffixes = name.split(".")[1:]
+    secret = SECRET_COPY.search(name) or any(KEY_PART.match(part) for part in suffixes)
+    return bool(secret) and (not suffixes or suffixes[-1] not in SOURCE_SUFFIXES)
 
 
 def excluded(path, rules=None):

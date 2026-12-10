@@ -35,11 +35,15 @@ def test_review_tool_pattern_stays_published_for_component_globs():
 
 
 @pytest.mark.parametrize("path", ["deploy/id_rsa", "id_dsa", "keys/id_ecdsa", "id_ed25519", ".netrc", "home/.npmrc",
-                                  ".pypirc", ".pgpass", "web/.htpasswd", "ops/prod.env", "ops/prod.env.in"])
+                                  ".pypirc", ".pgpass", "web/.htpasswd", "ops/prod.env", "ops/prod.env.in",
+                                  "id_rsa.bak", "keys/id_rsa_backup", "id_rsa~", ".id_rsa.swp", "deploy_id_rsa",
+                                  "id_ed25519_sk", "id_rsa2", ".netrc.bak", ".pgpass.old", ".NPMRC~", "ops/prod.env.bak",
+                                  "prod.env~", "prod.env.local"])
 def test_extensionless_secret_files_are_mandatory_exclusions(path):
     assert file_policy.excluded(path)
 
 
-@pytest.mark.parametrize("path", ["src/environment.py", "src/id_rsa.py", "docs/env.md", "src/dotenv.ts"])
+@pytest.mark.parametrize("path", ["src/environment.py", "src/id_rsa.py", "docs/env.md", "src/dotenv.ts",
+                                  "src/valid_rsa.md", "src/vite.env.d.ts", "src/app.environment.yaml"])
 def test_secret_file_names_leave_similar_source_eligible(path):
     assert not file_policy.excluded(path)
