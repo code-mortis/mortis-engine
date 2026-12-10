@@ -221,6 +221,8 @@ def observe(evidence, old=None):
         prior = finding_evidence(old)
         sources = sorted(set(prior.get("sources", [])) | set(evidence.get("sources", [])))
         if evidence["kind"] == "code" and prior["kind"] != "code":
+            # A prior fix verdict would resolve the condition this observation just confirmed.
+            prior = {key: value for key, value in prior.items() if key != "fix_verification"}
             evidence = {**prior, "ai_analysis": evidence}
         evidence = {**evidence, "sources": sources}
         if state == "false_positive":

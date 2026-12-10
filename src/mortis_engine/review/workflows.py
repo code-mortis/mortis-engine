@@ -29,11 +29,19 @@ def _run(report, options, session):
                            report={"manifest": {"coverage": report.get("coverage", {})}})
 
 
+def stale_resolution(item, report, current):
+    """A carried resolution cannot undo a sibling run's or a retry's confirmed observation."""
+    return (current is not None and current.get("status", "open") == "open"
+            and item.get("status") == "resolved" and item.get("observation") == "not_observed"
+            and (item.get("verification") or {}).get("head_sha") != report.get("head_sha"))
+
+
 def _history(reports):
     findings, candidates = {}, []
     for report in reports:
         for item in report.get("history", []):
-            if item.get("id") and isinstance(item.get("snapshot"), dict):
+            if (item.get("id") and isinstance(item.get("snapshot"), dict)
+                    and not stale_resolution(item, report, findings.get(item["id"]))):
                 findings[item["id"]] = copy.deepcopy(item)
         for index, snapshot in enumerate(report.get("findings", [])):
             identity = snapshot.get("id")
@@ -94,7 +102,7 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
         key_policy = options.get("_assessment_task_key_policy", ASSESSMENT_TASK_KEY_POLICY)
         task_key = candidate_id if candidate_id and key_policy == ASSESSMENT_TASK_KEY_POLICY else planning.fingerprint(snapshot)
     if pinned_context is None or (saved and rebuild_saved):
-        context = assessment.build_context(repo, env, env, run, snapshot, previous, lambda: False)
+        context = assessment.build_context(repo, env, run, snapshot, previous, lambda: False)
         context["review_sensitivity"] = options.get("review_sensitivity")
         _related_paths(repo, env, context, options, run.base_sha, run.head_sha)
         context = review_context.sanitize(context, session.credentials)
@@ -145,7 +153,7 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
 
 
 def _verification_context(repo, env, original, original_sha, head_sha, options):
-    context = verification.build_context(repo, env, env, original, original_sha, head_sha, options,
+    context = verification.build_context(repo, env, original, original_sha, head_sha, options,
                                          lambda: False, base_sha=options.get("base_sha", head_sha))
     _related_paths(repo, env, context, options, options.get("base_sha", head_sha), head_sha)
     instructions = verification.INSTRUCTIONS
@@ -336,7 +344,8 @@ async def generate_background(repo, env, sha, options, session, *, repository="l
     )
 
 
-def _independent_batch(repo, env, run, pending, previous, concurrency, *, active=(), blocked=(), rank=None):
+def _independent_batch(repo, env, run, pending, previous, concurrency, *, active=(), blocked=(), rank=None,
+                       renamed=None):
     groups = []
     active_indices = {row[0] for row in active}
 
@@ -348,7 +357,8 @@ def _independent_batch(repo, env, run, pending, previous, concurrency, *, active
         keys = {("path", snapshot["path"])}
         if snapshot.get("existing_code", "").strip():
             keys.add(("anchor", snapshot["existing_code"].strip()))
-        related, prior = assessment.related_history(repo, env, env, run.head_sha, snapshot, previous, lambda: False)
+        related, prior = assessment.related_history(repo, env, run.head_sha, snapshot, previous, lambda: False,
+                                                    renamed)
         keys.update(("finding", item["id"]) for item in related)
         keys.update(("candidate", item["id"]) for item in prior)
         members, remaining = [row], groups
@@ -430,8 +440,11 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
     def report_progress(phase):
         progress({"phase": phase, **counts, "confirmed_findings": len(result["findings"])})
 
+    renamed = {}  # Historical rename maps against this run's head, shared by every scheduling decision.
+
     def select(waiting, active, blocked, limit, rank):
-        return _independent_batch(repo, env, run, waiting, previous, limit, active=active, blocked=blocked, rank=rank)
+        return _independent_batch(repo, env, run, waiting, previous, limit, active=active, blocked=blocked, rank=rank,
+                                  renamed=renamed)
 
     def accept(row):
         snapshot, assessment_result = row["snapshot"], row.get("result")
@@ -441,7 +454,8 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
             if not assessment_result["suggestion_supported"]:
                 finding["suggestion_code"] = ""
             existing = next((item for item in previous["findings"] if item["id"] == finding_id), None)
-            if existing:
+            # A confirmed recurrence reopens a resolved finding; user triage states still carry over.
+            if existing and existing["status"] != "resolved":
                 finding["status"] = existing["status"]
             if finding_id not in finding_positions:
                 result["findings"].append(finding)
@@ -480,7 +494,8 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
         result["stage_errors"].sort(key=lambda item: candidate_positions[item["candidate_id"]])
     observed = {item["id"] for item in result["findings"]}
     prior_ids = {item["id"] for item in _history(history)["findings"]}
-    result["history"] = [{**item, "observation": "observed" if item["id"] in observed else "not_observed"}
+    result["history"] = [{**item, "observation": "observed" if item["id"] in observed else "not_observed",
+                          **({"status": "open"} if item["id"] in observed and item["status"] == "resolved" else {})}
                          for item in previous["findings"] if item["id"] in prior_ids]
     if result.get("coverage", {}).get("selected") or result.get("affected_callers"):
         report_progress("summary")

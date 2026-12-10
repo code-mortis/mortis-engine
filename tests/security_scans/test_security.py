@@ -12,6 +12,7 @@ from mortis_engine.history import History
 from mortis_engine.llm_http import InferenceError
 from mortis_engine.review import source
 from mortis_engine.schemas import Response, Usage
+from mortis_engine.security_scans import context as navigation
 from mortis_engine.security_scans import engine, scanner, service
 from mortis_engine.security_scans.inference import ask
 from mortis_engine.workflow import Session
@@ -799,6 +800,12 @@ def test_identity_key_concurrent_creation_publishes_one_complete_key(tmp_path, m
     assert list((tmp_path / "mortis").glob(".security-key-*")) == []
 
 
+def test_empty_xdg_state_home_uses_the_default_state_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", "")
+    assert scanner.state_directory() == tmp_path / ".local/state/mortis"
+
+
 def test_identity_key_refuses_symlink_and_non_regular_file(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     root = scanner.state_directory()
@@ -963,6 +970,41 @@ def test_unadmitted_existing_source_is_never_interpreted_as_deleted(repository):
         assert item.current_source("actually-deleted.py") is None
 
 
+def test_source_navigation_hints_unsupplied_relative_python_imports(tmp_path):
+    files = {"pkg/__init__.py": "", "pkg/api.py": "from .util import helper\n\n\ndef handler():\n    return helper()\n",
+             "pkg/util.py": "def helper():\n    return 1\n", "pkg/sub/deep.py": "from .. import missing\n"}
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    item = SimpleNamespace(sha="a" * 40, files=tmp_path, source=files.__getitem__,
+                           inventory={path: {"code": True} for path in files})
+    supplied = {path: files[path] for path in ("pkg/api.py", "pkg/sub/deep.py")}
+    result = navigation.source_navigation(item, supplied, list(files), lambda: False)
+    imports = [hint for hint in result["hints"] if hint["relation"] == "imports_file"]
+    assert imports == [
+        {"path": "pkg/util.py", "from_path": "pkg/api.py", "line": 1, "relation": "imports_file"},
+        {"path": "pkg/__init__.py", "from_path": "pkg/sub/deep.py", "line": 1, "relation": "imports_file"},
+    ]
+
+
+def test_snapshot_withholds_paths_that_collide_by_case_or_unicode_normalization(repository):
+    blob = git(repository, "rev-parse", "HEAD:a.py")
+    colliding = {"infra/Main.tf", "infra/main.tf", "café.py", "café.py"}
+    # The index accepts paths that a case-insensitive working tree cannot hold side by side.
+    subprocess.run(["git", "update-index", "--index-info"], cwd=repository, check=True,
+                   input="".join(f"100644 {blob} 0\t{path}\n" for path in sorted(colliding)).encode())
+    git(repository, "commit", "-qm", "colliding paths")
+    with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
+        item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
+                               git=repo, key=b"a" * 32)
+        item.populate()
+        assert colliding.isdisjoint(item.inventory)
+        assert colliding.isdisjoint(row["path"] for row in item.excluded)
+        assert {problem["path"] for problem in item.problems} == colliding
+        assert not any((item.files / path).exists() for path in colliding)
+        assert "a.py" in item.inventory
+
+
 @pytest.mark.parametrize("state", ["false_positive", "accepted_risk", "resolved"])
 def test_observation_preserves_triage_and_merges_deterministic_semantic_evidence(state):
     old = {"id": "original", "state": state, "kind": "dependency", "severity": "high", "path": "lock",
@@ -982,6 +1024,19 @@ def test_observation_preserves_triage_and_merges_deterministic_semantic_evidence
     assert old["version"] == 3
     if state == "resolved":
         assert observed["rotation"] is None
+
+
+def test_observation_does_not_carry_a_prior_fix_verdict_onto_a_confirmed_finding():
+    old = {"id": "original", "state": "resolved", "kind": "dependency", "severity": "high", "path": "lock",
+           "title": "Original advisory", "fingerprint": "original", "version": 1, "sources": ["trivy"],
+           "fix_verification": {"verdict": "fixed", "explanation": "Advisory removed."}, "outcome": "fixed"}
+    proposal = {"kind": "code", "severity": "critical", "path": "lock", "title": "AI analysis",
+                "fingerprint": "ai", "sources": ["mortis"], "evidence": []}
+    observed = service.observe(proposal, old)
+    assert "fix_verification" not in observed
+    assert observed["state"] == "open"
+    assert observed["outcome"] == "present"
+    assert old["fix_verification"]["verdict"] == "fixed"
 
 
 def test_history_selection_and_parallel_groups_follow_transitive_citation_anchors():

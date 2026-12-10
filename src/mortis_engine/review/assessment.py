@@ -154,7 +154,7 @@ def validate_response(value, context):
     return {**validate_result(response, context), "required_paths": list(dict.fromkeys(paths)),
             **({"required_base_paths": list(dict.fromkeys(base_paths))} if response_model(context) is AttributionResponse else {})}
 
-def related_history(repo, env, fetch_env, head, snapshot, previous, stopped, renamed=None):
+def related_history(repo, env, head, snapshot, previous, stopped, renamed=None):
     if renamed is None:
         renamed = {}
 
@@ -205,12 +205,12 @@ def related_history(repo, env, fetch_env, head, snapshot, previous, stopped, ren
     prior_candidates = [item for kind, item, group in entries if kind == "candidate" and connected & group]
     return related, prior_candidates
 
-def build_context(repo, env, fetch_env, run, snapshot, previous, stopped):
+def build_context(repo, env, run, snapshot, previous, stopped):
     scope = {"base_sha": run.base_sha, "head_sha": run.head_sha}
     head = run.head_sha
     source_sha = snapshot.get("source_sha") or head
     context = verification.build_context(
-        repo, env, fetch_env, snapshot, source_sha, head, run.config["settings"], stopped, focused=True, base_sha=run.base_sha,
+        repo, env, snapshot, source_sha, head, run.config["settings"], stopped, focused=True, base_sha=run.base_sha,
     )
     if source_sha == head:
         context["sources"].pop("original", None)
@@ -274,7 +274,7 @@ def build_context(repo, env, fetch_env, run, snapshot, previous, stopped):
         context["diff"] = git_source.git(repo, env, "diff", "--no-ext-diff", "--no-textconv", "--unified=5",
                                   f"{run.base_sha}...{head}", "--",
                                   *(path for path in sorted(focused)), stopped=stopped)
-    related, prior_candidates = related_history(repo, env, fetch_env, head, snapshot, previous, stopped)
+    related, prior_candidates = related_history(repo, env, head, snapshot, previous, stopped)
     if related or prior_candidates:
         history_paths = {item["snapshot"]["path"] for item in [*related, *prior_candidates]}
         allowed = verification.filter_context(repo, env, dict.fromkeys(history_paths, "# history\n"),
@@ -291,10 +291,10 @@ def build_context(repo, env, fetch_env, run, snapshot, previous, stopped):
         "rules": rules,
         "language": run.config["settings"]["language"],
     })
-    check_context_size(context, run.config["settings"])
+    check_context_size(context)
     return context
 
-def check_context_size(context, options):
+def check_context_size(context):
     size = len(json.dumps({key: value for key, value in context.items() if key != "code_graph"}).encode())
     limit = 1_500_000
     if size > limit:
@@ -327,8 +327,8 @@ def expand_context(repo, env, run, context, paths, stopped):
         context["sources"].setdefault("current", {})[path] = source
         context["diff"] += git_source.git(repo, env, "diff", "--no-ext-diff", "--no-textconv", "--unified=5",
                                    f"{run.base_sha}...{run.head_sha}", "--", path, stopped=stopped)
-        check_context_size(context, run.config["settings"])
-    check_context_size(context, run.config["settings"])
+        check_context_size(context)
+    check_context_size(context)
     if excluded:
         raise verification.ResultValidationError("Necessary assessment evidence is excluded or unsupported by the review scope: "
             + ", ".join(sorted(excluded)), review_context.unavailable_evidence_feedback(excluded, "required_paths"))
@@ -359,7 +359,7 @@ def expand_base_context(repo, env, run, context, paths, stopped):
         source = verification.read_requested_source(repo, env, context["original_sha"], path,
             run.config["settings"], stopped, revision="original", field="required_base_paths", **scope)
         context["sources"].setdefault("original", {})[path] = source
-        check_context_size(context, run.config["settings"])
+        check_context_size(context)
     if excluded:
         context["excluded_paths"] = sorted(set(context.get("excluded_paths", [])) | excluded)
         raise verification.ResultValidationError("Necessary merge-base evidence is excluded or unsupported by the review scope: "

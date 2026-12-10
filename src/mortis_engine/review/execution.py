@@ -31,6 +31,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
         caller_sites = (plan.affected_callers or {}).get("sites", [])
         omitted_sites = {batch.units[0].key for batch in prepared if batch.affected_omission}
 
+        # Only provider requests obey the deadline. A resumed run still replays and validates its saved results.
         def cancelled():
             return stopped() or time.monotonic() >= run_deadline
 
@@ -82,7 +83,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                         return engine._recovery_batches(batch, request, sources, batch.key)
                     if (exc.code == "malformed_response" and exc.usage.total_tokens is not None
                             and not exc.consumption_unknown and not recovered and repairs < 1
-                            and (rounds < limit or final_repair) and not cancelled()):
+                            and (rounds < limit or final_repair) and not stopped()):
                         # An unparsable result gets the single repair a schema-invalid result gets;
                         # the raw response is never replayed or stored.
                         rounds += 1
@@ -98,8 +99,10 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     return
                 except ReviewStopped:
                     raise
-                except ValueError:
-                    fail(batch, "required_context_limit")
+                except ValueError as exc:
+                    # workflow.Session reports a changed saved task with a plain ValueError and no subclass.
+                    fail(batch, "saved_input_mismatch" if str(exc) == "The saved task has different immutable inputs."
+                         else "required_context_limit")
                     return
                 try:
                     if response.tool_calls:
@@ -108,14 +111,14 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                             return
                         result, additional = await asyncio.to_thread(engine.read_sources, response.tool_calls,
                             repo=repo, env=env, plan=plan, options=batch.options, credentials=credentials,
-                            authorize=lambda: None, stopped=cancelled, source_tool_policy=batch.source_tool_policy)
+                            authorize=lambda: None, stopped=stopped, source_tool_policy=batch.source_tool_policy)
                         rounds += 1
                         supporting.extend(additional)
                         sources.extend(additional)
                         notices.extend(result["selections"])
                         feedback = None
                     else:
-                        result = engine.validate_result(response.output, batch, sources, credentials, cancelled)
+                        result = engine.validate_result(response.output, batch, sources, credentials, stopped)
                         outcomes.update(engine._completed_outcomes(result, batch))
                         if recovered:
                             report_progress()
@@ -128,7 +131,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     if recovered or (not response.tool_calls and repairs >= 1) or at_limit:
                         if (batch.options.get("_validation_recovery_policy", engine.VALIDATION_RECOVERY_POLICY)
                                 and not recovered and not response.tool_calls and len(batch.units) > 1
-                                and response.usage.total_tokens is not None and not cancelled()):
+                                and response.usage.total_tokens is not None and not stopped()):
                             # One unit's invalid result must not fail its batch neighbours: each unit gets
                             # one narrowed request under a new task key; the invalid draft is not carried over.
                             plain = engine._next_request(batch, supporting, notices, remaining_source_rounds=0,
@@ -148,7 +151,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                 if feedback is not None and not response.tool_calls:
                     candidate_diagnostics = feedback
                     try:
-                        candidate_draft = engine.context.sanitize(response.output, credentials, cancelled)
+                        candidate_draft = engine.context.sanitize(response.output, credentials, stopped)
                     except ReviewStopped:
                         raise
                     except ValueError:
@@ -180,8 +183,8 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                 _, batch, parent_session = row
                 session_id = parent_session or fingerprint([run_id, batch.key])
                 try:
-                    if cancelled():
-                        fail(batch, "cancelled" if stopped() else "deadline")
+                    if stopped():
+                        fail(batch, "cancelled")
                     else:
                         if not batch.error and not plan.limit_reason:
                             track(row, True)

@@ -7,6 +7,7 @@ from mortis_engine import gateway
 from mortis_engine.llm_http import InferenceError
 from mortis_engine.review import engine, planning
 from mortis_engine.schemas import Response, Usage
+from mortis_engine.workflow import Session
 
 CONNECTION = {"kind": "api", "provider": "custom", "protocol": "openai", "model": "fixture", "options": {}}
 OPTIONS = {"language": "Spanish", "effort": "medium", "review_sensitivity": "balanced", "concurrency": 1}
@@ -440,6 +441,17 @@ def test_preparation_timeout_returns_every_unit_with_zero_usage(monkeypatch):
     assert all(unit["error"] == "deadline" for unit in report["units"])
     assert report["usage"] == [] and report["summary"]["total_tokens"] == 0
     assert report["summary"]["reserved_tokens"] == 0
+
+
+@pytest.mark.parametrize(("message", "code"), [("The saved task has different immutable inputs.", "saved_input_mismatch"),
+                                             ("Request context is too large.", "required_context_limit")])
+def test_saved_input_mismatch_is_not_labelled_as_a_context_limit(monkeypatch, message, code):
+    async def analysis(self, key, request, **kwargs):
+        raise ValueError(message)
+
+    monkeypatch.setattr(Session, "analysis", analysis)
+    state, report, _ = engine.run(None, {}, plan(), CONNECTION, OPTIONS, {})
+    assert state == "failed" and report["units"][0]["error"] == code
 
 
 def test_unknown_consumption_with_positive_usage_never_recovers_output_limit(monkeypatch):

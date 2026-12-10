@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 from pathlib import PurePosixPath
 
 from mortis_engine.review import file_policy
@@ -199,6 +200,7 @@ class Snapshot:
     def populate(self):
         entries = git_source.git(self.git, self.env, "ls-tree", "-r", "-l", "-z", self.sha, stopped=self.stopped)
         total = 0
+        seen = {}
         for entry in entries.split("\0"):
             if not entry:
                 continue
@@ -217,6 +219,18 @@ class Snapshot:
             total += int(size)
             if total > 500_000_000:
                 raise ValueError("The repository exceeds the 500 MB security snapshot limit.")
+            # Case-insensitive or normalizing filesystems would merge these paths into one scanned file.
+            key = unicodedata.normalize("NFC", path).casefold()
+            if key in seen:
+                for colliding in filter(None, (seen[key], path)):
+                    (self.files / colliding).unlink(missing_ok=True)
+                    self.inventory.pop(colliding, None)
+                    self.excluded = [row for row in self.excluded if row["path"] != colliding]
+                    self.problems.append({"path": colliding, "reason": "Path differs from another file only by "
+                                          "letter case or Unicode normalization; neither file was scanned"})
+                seen[key] = None
+                continue
+            seen[key] = path
             try:
                 source = self.read(path)
             except ValueError:
@@ -310,7 +324,7 @@ def target_path(item, value):
 
 
 def secret_material(item, path, raw):
-    """Trivy 0.76 censors Match; recover only the masked span at its byte offset."""
+    """Trivy censors Match; recover only the masked span at its byte offset."""
     data = item.read(path).encode()
     offset = raw.get("Offset", 0)
     if type(offset) is not int or not 0 <= offset < len(data):
@@ -461,8 +475,10 @@ def normalize_trivy(item, report):
             problems.append(f"Unsupported scanner result class for {path}")
         if raw_packages is not None and not isinstance(raw_packages, list):
             raise ValueError("Invalid Trivy package inventory")
-        packages = [{"name": package["Name"], "version": package["Version"],
-                     "id": package.get("Identifier", {}).get("PURL", "")} for package in raw_packages or []]
+        # Trivy lists the scanned project itself, for example a Go main module, without a version.
+        packages = [{"name": package["Name"], "version": package.get("Version", ""),
+                     "id": package.get("Identifier", {}).get("PURL", "")} for package in raw_packages or []
+                    if package.get("Version") or package.get("Relationship") not in {"root", "workspace"}]
         if (target_class == "lang-pkgs" and isinstance(target_type, str) and target_type
                 and raw_packages is not None and (packages or not row.get("Vulnerabilities"))):
             if all(isinstance(value, str) and value for package in packages for value in (package["name"], package["version"])):

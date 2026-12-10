@@ -162,7 +162,7 @@ def filter_context(repo, env, sources, options, stopped, *, base_sha=None, head_
         raise ValueError("Evidence filtering requires the exact review base and head commits.")
     return planning.allowed_context(repo, env, base_sha, head_sha, sources, options, stopped)
 
-def build_context(repo, env, fetch_env, original, original_sha, head_sha, options, stopped, *, focused=False, base_sha=None):
+def build_context(repo, env, original, original_sha, head_sha, options, stopped, *, focused=False, base_sha=None):
     if not re.fullmatch(r"[0-9a-f]{40}", original_sha):
         raise ValueError("The original finding has no valid commit reference, so its original code cannot be checked. Review the finding manually.")
     git_source.git(repo, env, "cat-file", "-e", f"{original_sha}^{{commit}}", stopped=stopped)

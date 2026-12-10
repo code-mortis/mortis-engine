@@ -67,11 +67,14 @@ def _current(history, run_id):
         report = scan_history(history, scope=origin["scope"]) or {}
         current = {"findings": [finding for finding in report.get("findings", []) if finding.get("id")]}
     else:
+        from .review.workflows import stale_resolution
+
         observed = {}
         for identity in history.previous_ids("review", origin["scope"]):
             report = effective_report(history, identity)
             for retained in report.get("history", []):
-                if retained.get("id") and isinstance(retained.get("snapshot"), dict):
+                if (retained.get("id") and isinstance(retained.get("snapshot"), dict)
+                        and not stale_resolution(retained, report, observed.get(retained["id"]))):
                     observed[retained["id"]] = {**retained["snapshot"], "status": retained.get("status", "open")}
             for finding in report.get("findings", []):
                 if finding.get("id"):

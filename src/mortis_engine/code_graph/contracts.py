@@ -47,15 +47,6 @@ class CodeGraphLimits(StrictModel):
         return self
 
 
-class GraphFailure(StrictModel):
-    code: str
-    stage: str
-    message: str
-    recovery: str
-    measurements: dict[str, int] = Field(default_factory=dict)
-    attempt_reference: str | None = None
-
-
 def stored_text(value: str) -> str:
     try:
         value.encode("utf-8")

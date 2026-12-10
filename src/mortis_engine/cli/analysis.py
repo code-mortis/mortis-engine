@@ -46,30 +46,35 @@ def _run(args):
             finding_run=getattr(args, "run_id", None), resume=args.resume, effort=args.effort,
             rotations=getattr(args, "rotations", ()), concurrency=getattr(args, "concurrency", None), progress=progress,
             overrides=overrides)
-    write_outputs(result, outputs)
-    if args.format == "json":
-        print(json.dumps(result, indent=2))
-    else:
-        lines = [f"{args.command.capitalize()} {result['status']}  {result['head_sha'][:12]}", f"Run: {result['run_id']}"]
-        if args.command == "scan":
-            coverage = result["coverage"]
-            lines.append(f"Coverage: {coverage['completed_files']}/{coverage['selected_files']} files. Grade: {result['grade'] or 'unavailable'}")
-            lines.extend(f"[{r['severity']}] {r['path']} — {r['title']} ({r['outcome']}, {r['id']})" for r in result["findings"])
-            lines.extend(result["problems"])
-            if error := result["stages"]["trivy"].get("error"):
-                lines.append(error)
-        elif args.command == "verify":
-            lines.extend(f"{r['finding_id']} — {r['verdict']}: " + ((r.get("result") or {}).get("explanation") or r.get("error", ""))
-                         for r in result["verifications"])
-        elif args.command == "summary":
-            lines.extend(terminal_block(result["result"]["narrative"]))
-            lines.extend(f"{g['title']} — {g['description']} ({', '.join(g['paths'])})" for g in result["result"]["groups"])
-            if result["result"].get("diagram"):
-                from mortis_engine.review.summary import diagram_section
-                lines.extend(diagram_section(result["result"]["diagram"]).split("\n"))
+    # Print first so an export failure cannot hide the saved result; export even when printing fails.
+    try:
+        if args.format == "json":
+            print(json.dumps(result, indent=2))
         else:
-            lines.extend(terminal_block(result["background"]))
-        print("\n".join(map(terminal_line, lines)))
+            lines = [f"{args.command.capitalize()} {result['status']}  {result['head_sha'][:12]}", f"Run: {result['run_id']}"]
+            if args.command == "scan":
+                coverage = result["coverage"]
+                lines.append(f"Coverage: {coverage['completed_files']}/{coverage['selected_files']} files. Grade: {result['grade'] or 'unavailable'}")
+                lines.extend(f"[{r['severity']}] {r['path']} — {r['title']} ({r['outcome']}, {r['id']})" for r in result["findings"])
+                # File-level problems are rows with a path; the others are sentences.
+                lines.extend(p if isinstance(p, str) else f"{p['path']}: {p['reason']}" for p in result["problems"])
+                if error := result["stages"]["trivy"].get("error"):
+                    lines.append(error)
+            elif args.command == "verify":
+                lines.extend(f"{r['finding_id']} — {r['verdict']}: " + ((r.get("result") or {}).get("explanation") or r.get("error", ""))
+                             for r in result["verifications"])
+            elif args.command == "summary":
+                lines.extend(terminal_block(result["result"]["narrative"]))
+                lines.extend(f"{g['title']} — {g['description']} ({', '.join(g['paths'])})" for g in result["result"]["groups"])
+                if result["result"].get("diagram"):
+                    from mortis_engine.review.summary import diagram_section
+                    lines.extend(diagram_section(result["result"]["diagram"]).split("\n"))
+            else:
+                lines.extend(terminal_block(result["background"]))
+            print("\n".join(map(terminal_line, lines)))
+        sys.stdout.flush()
+    finally:
+        write_outputs(result, outputs)
     return 0 if result["status"] == "completed" else 2 if result["status"] == "partial" else 1
 
 

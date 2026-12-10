@@ -10,7 +10,8 @@ mortis --version
 mortis --help
 ```
 
-Requires Python 3.13–3.15 and Git. Development defaults to Python 3.15 through
+Requires Python 3.13–3.15 and Git. Reviews and scans require macOS or Linux; Windows
+is not supported yet. Development defaults to Python 3.15 through
 `.python-version`; `uv` can provide the compatible Python interpreter.
 Mortis Engine is available on [PyPI](https://pypi.org/project/mortis-engine/).
 To upgrade, run `uv tool upgrade mortis-engine`. To install from a local checkout,
@@ -85,7 +86,8 @@ mortis review --all --preview --format json
 
 The preview lists selected and excluded files, exclusion reasons, source/diff bytes,
 units and planned batches. `--prompt-token-ceiling` reproduces a connection's input
-bound without loading its credentials. Batch counts exclude provider envelopes,
+bound without loading its credentials. `--max-files` and `--effort` apply to a preview;
+other run limits, such as `--token-budget` or `--timeout-seconds`, are rejected. Batch counts exclude provider envelopes,
 evidence followups and later workflow stages. See [preview details](docs/review-improvements/2-scope-preview.md).
 New full-tree reviews send source once; historical resumed plans retain their original
 representation and task identities. The [fixed-input measurement](docs/review-improvements/1-full-source.md)
@@ -311,7 +313,7 @@ second pass preserves validated first-pass results and reports incomplete analys
 See [the experiment](docs/second-pass.md) for limits and a live measurement. The offline replay suite and
 recorded results are in the companion `mortis-benchmarks` project.
 
-The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Findings are available even in a partial report.
+The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.
 
 ## Save and export reports
 
@@ -324,6 +326,8 @@ mortis scan --ref HEAD --progress --output scan.md --output scan.json
 ```
 
 The terminal still shows the normal report; `--format json` continues to control stdout.
+The report is printed before the files are written. If export fails, stdout keeps the
+report, stderr names the saved run and the command returns exit code 1.
 Progress and elapsed time stay on stderr. Both files describe the same analysis and
 do not require extra AI calls. Partial reports are saved too, with their incomplete
 coverage and errors preserved; review and scan exit codes retain their usual meaning.
@@ -440,7 +444,7 @@ mortis scan --concurrency 8 --effort high --progress
 
 `--progress` shows the same compact live view as reviews, including snapshot preparation, Trivy checks, active AI file analyses, assessment and verification. File counts include only validated analysis results. Every scan prints elapsed time to stderr, with or without progress, including failed or interrupted attempts. JSON reports remain on stdout.
 
-The scan requires Trivy 0.76.2 on PATH. Trivy refreshes its advisory database, then checks dependencies, configuration and secrets against an isolated local snapshot. Semantic analysis, candidate assessment and verification use the selected AI profile. Repository source is excluded from the Trivy update request. For a supported npm CVE without an established fixed version, verification can look up the CVE ID in GitHub's public advisory database. A partial scan keeps its coverage and findings and reports an unavailable grade.
+The scan requires Trivy 0.77.0 on PATH. Trivy refreshes its advisory database, then checks dependencies, configuration and secrets against an isolated local snapshot. Semantic analysis, candidate assessment and verification use the selected AI profile. Repository source is excluded from the Trivy update request. For a supported npm CVE without an established fixed version, verification can look up the CVE ID in GitHub's public advisory database. A partial scan keeps its coverage and findings and reports an unavailable grade.
 
 Each supported manifest needs dependency inventory for its own directory and ecosystem. Python projects can use PEP 751 lockfiles, including named files such as `pylock.ci.toml`. If Trivy omits the package list for an empty npm project, Mortis can verify the matching `package.json` and root-only `package-lock.json` (lockfile version 2 or 3). The report lists manifests with missing coverage in `problems`. If a requested source file remains unavailable, the scan withholds its grade and keeps affected findings open. New scans carry forward observations from completed scans of the same scope, including overlapping runs.
 
@@ -551,7 +555,9 @@ only when every resolved address is private or loopback. Public endpoints still 
 HTTPS. Alternatively, explicitly allow a hostname with `CM_TRUSTED_ENDPOINT_HOSTS=localhost`.
 Explicit hostname trust allows that destination through the endpoint checks. Connections
 use validated IP addresses while retaining the hostname for TLS verification and HTTP
-routing. Use a placeholder key for a local provider that does not require authentication.
+routing. Use a placeholder key of at least 8 characters for a local provider that does not
+require authentication; `mortis connect` rejects shorter keys because redaction would alter
+report text that contains them.
 Endpoint policy comes from these environment settings and is not loaded from repository files.
 Inference reports DNS lookup failures separately from endpoint policy rejections.
 A temporary DNS failure can be retried. When the request stops during DNS resolution,

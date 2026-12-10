@@ -80,6 +80,9 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                 assessment_runs = saved.get("assessment_runs", [])
                 scan_cutoff = saved.get("scan_history_through")
             else:
+                if kind == "summary":
+                    # A summary describes the saved review's head, not the current HEAD; resumed plans keep their ref.
+                    ref = sha
                 scope = scope_ref(repo, env, ref) if kind != "summary" else finding_run
                 scan_cutoff = history.scan_history_cutoff() if kind == "scan" else None
                 decisions = snapshot(history, "scan", scope) if kind == "scan" else {}

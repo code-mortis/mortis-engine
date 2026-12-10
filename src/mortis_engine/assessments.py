@@ -39,7 +39,8 @@ def _revisions(value):
 def _retain(session, repo, env, revisions, value):
     from .review import file_policy
 
-    cached = getattr(session, "_assessment_objects", {})
+    # Commit cache entries only after their objects are packed, so a failed pack is retried.
+    cached = dict(getattr(session, "_assessment_objects", {}))
     objects = set()
     options = value["options"]
     for sha in revisions:
@@ -75,9 +76,12 @@ def _retain(session, repo, env, revisions, value):
             retained.add(blobs[path][0])
         objects.update(retained)
         cached[sha] = retained
-    directory = private_directory(source._object_cache(session.history.objects) / "pack")
-    source.git(repo, env, "pack-objects", str(directory / "pack"),
-               input_bytes=("\n".join(sorted(objects)) + "\n").encode())
+    packed = getattr(session, "_assessment_packed", set())
+    if not objects <= packed:
+        directory = private_directory(source._object_cache(session.history.objects) / "pack")
+        source.git(repo, env, "pack-objects", str(directory / "pack"),
+                   input_bytes=("\n".join(sorted(objects)) + "\n").encode())
+        session._assessment_packed = packed | objects
     session._assessment_objects = cached
     return sorted(objects)
 
@@ -233,7 +237,9 @@ def _finding(value, candidate_id, result):
         old = next((old for old in value["context"].get("history", []) if old["id"] == identity), None)
         if not result["suggestion_supported"]:
             candidate["suggestion_code"] = ""
-        return {**candidate, "id": identity, "assessment": result, "status": old["status"] if old else "open"}
+        # A confirmed recurrence reopens a resolved finding; user triage states still carry over.
+        status = old["status"] if old and old["status"] != "resolved" else "open"
+        return {**candidate, "id": identity, "assessment": result, "status": status}
     from .security import digest
     from .security_scans.service import observe
     fingerprint = digest(json.dumps(["code", candidate["path"], candidate["category"],

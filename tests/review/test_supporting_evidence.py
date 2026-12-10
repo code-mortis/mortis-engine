@@ -115,7 +115,7 @@ def test_verification_reads_test_text_at_each_requested_revision(repo):
     head = commit(repo, {"app.py": "value = 2\n", path: "assert child_count == 0\n"})
     options = RepoSettings().model_dump()
     with source.local_repository(repo) as (isolated, env):
-        context = verification.build_context(isolated, env, env, candidate(base), base, head, options,
+        context = verification.build_context(isolated, env, candidate(base), base, head, options,
                                              lambda: False, base_sha=base)
         assert path not in context["excluded_paths"]
         assert path in context["diff_only_paths"]

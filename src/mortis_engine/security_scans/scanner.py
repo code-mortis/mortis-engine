@@ -17,11 +17,14 @@ from mortis_engine.security import digest
 
 from .engine import normalize_trivy
 
-VERSION = "0.76.2"
+VERSION = "0.77.0"
+# A note about which vendor rated a severity; it says nothing about coverage.
+# Matched from the line start, because Trivy writes repository file names into other warnings.
+SEVERITY_NOTICE = re.compile(r"\S+\s+WARN\s+Using severities from other vendors for some vulnerabilities\.")
 
 
 def state_directory():
-    root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "mortis"
+    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mortis"
     if not root.is_absolute():
         raise ValueError("XDG_STATE_HOME must be an absolute directory.")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -167,6 +170,6 @@ def trivy(item, timeout=300, stopped=lambda: False):
         "secret_policy": "all built-in rules; no repository configuration"}
     if not fresh:
         result["problems"].append("Vulnerability database is missing or older than 24 hours.")
-    if re.search(r"\b(?:WARN|ERROR|FATAL)\b", errors):
+    if any(re.search(r"\b(?:WARN|ERROR|FATAL)\b", line) for line in errors.splitlines() if not SEVERITY_NOTICE.match(line)):
         result["problems"].append("Trivy reported a warning or analysis error; complete coverage is unestablished.")
     return result

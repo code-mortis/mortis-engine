@@ -222,6 +222,82 @@ def test_untracked_exclusions_happen_before_source_reads_and_git_ignores_are_res
                 contents(value, path)
 
 
+@pytest.mark.parametrize("variable", ["XDG_CONFIG_HOME", "HOME"])
+def test_worktree_respects_the_default_global_ignore_file(repo, tmp_path_factory, monkeypatch, variable):
+    commit(repo, {"app.py": "x=1\n"})
+    (repo / ".git/info/exclude").write_text("info-excluded.py")
+    home = tmp_path_factory.mktemp("home")
+    dotfiles = home / "dotfiles"
+    dotfiles.mkdir()
+    (dotfiles / "ignore").write_text(".idea/\nscratch.py\n")
+    configuration = home / ".config/git"
+    configuration.mkdir(parents=True)
+    (configuration / "ignore").symlink_to(dotfiles / "ignore")
+    monkeypatch.setenv("HOME", str(home))
+    if variable == "XDG_CONFIG_HOME":
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    else:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    (repo / ".idea").mkdir()
+    for name in (".idea/workspace.xml", "scratch.py", "info-excluded.py", "kept.py"):
+        (repo / name).write_text("y=2\n")
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "kept.py") == "y=2\n"
+        for path in (".idea/workspace.xml", "scratch.py", "info-excluded.py"):
+            with pytest.raises(ValueError):
+                contents(value, path)
+
+
+def test_worktree_repository_exclude_overrides_the_global_ignore_file(repo, tmp_path_factory, monkeypatch):
+    commit(repo, {"app.py": "x=1\n"})
+    config = tmp_path_factory.mktemp("config")
+    (config / "git").mkdir()
+    (config / "git/ignore").write_text("*.txt\n!private.py")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    (repo / ".git/info/exclude").write_text("!important.txt\nprivate.py\n")
+    for name in ("important.txt", "other.txt", "private.py"):
+        (repo / name).write_text("y=2\n")
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "important.txt") == "y=2\n"
+        for path in ("other.txt", "private.py"):
+            with pytest.raises(ValueError):
+                contents(value, path)
+
+
+@pytest.mark.parametrize("location", [".gitconfig", ".config/git/config"])
+def test_worktree_respects_a_configured_global_ignore_file_instead_of_the_default(repo, tmp_path_factory, monkeypatch,
+                                                                                  location):
+    commit(repo, {"app.py": "x=1\n"})
+    home = tmp_path_factory.mktemp("home")
+    (home / ".config/git").mkdir(parents=True)
+    (home / ".config/git/ignore").write_text("default.py\n")
+    (home / ".gitignore_global").write_text("configured.py\n")
+    (home / ".gitconfig").write_text("")
+    (home / location).write_text("[core]\n\texcludesFile = ~/.gitignore_global\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL")
+    for name in ("configured.py", "default.py"):
+        (repo / name).write_text("y=2\n")
+    # A repository cannot choose which file on this computer Mortis reads.
+    git(repo, "config", "core.excludesFile", str(home / ".config/git/ignore"))
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "default.py") == "y=2\n"
+        with pytest.raises(ValueError):
+            contents(value, "configured.py")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot create these names.")
+@pytest.mark.parametrize("name", ["a\\b.py", "Icon\r", "bad\x1b[31m.py"])
+def test_untracked_invalid_path_is_excluded_without_stopping_the_snapshot(repo, name):
+    commit(repo, {"app.py": "x=1\n"})
+    (repo / name).write_text("y=2\n")
+    (repo / "kept.py").write_text("z=3\n")
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "kept.py") == "z=3\n"
+        assert {"path": name, "reason": "excluded"} in value.excluded
+
+
 def test_filters_hooks_fsmonitor_and_environment_do_not_execute(repo, tmp_path, monkeypatch):
     commit(repo, {"app.py": "initial\n", ".gitattributes": "*.py filter=unsafe\n"})
     marker = tmp_path / "executed"

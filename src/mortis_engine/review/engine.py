@@ -290,6 +290,7 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
         except ReviewStopped:
             raise
         except (ValueError, OSError):
+            stopped()  # Raises again for an expired deadline; a slow Git read only omits its source.
             if has_affected and retry_smaller(units, "source_unavailable"):
                 continue
             raise
@@ -819,7 +820,9 @@ def run(repo, env, plan, connection, options, credentials, *, stopped=lambda: Fa
         return stopped()
 
     try:
-        prepared = prepare_batches(plan, connection, options, credentials, stopped=preparing_stopped,
+        # A resumed run with saved results prepares its batches again to replay them; dispatch enforces the deadline.
+        prepared = prepare_batches(plan, connection, options, credentials,
+                                   stopped=stopped if getattr(session, "records", None) else preparing_stopped,
                                    graph_by_path=graph_by_path, source_tool_policy=source_tool_policy, repo=repo, env=env,
                                    prompt_version=options.get("_prompt_version", PROMPT_VERSION))
     except (TimeoutError, ReviewStopped) as exc:
