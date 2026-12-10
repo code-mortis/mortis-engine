@@ -13,6 +13,8 @@ from .workflow_contracts import AssessmentResult
 
 LEGACY_ATTRIBUTION_VERSION = "merge-base/v1"
 ATTRIBUTION_VERSION = "merge-base/v2"
+# Runs pinned to this policy supply each earlier assessment once; unmarked runs and hosts keep the repeated form.
+HISTORY_CONTEXT_POLICY = "single-history/v1"
 
 INSTRUCTIONS = (
     "Adjudicate only the supplied proposed finding; do not search for additional findings. "
@@ -153,6 +155,27 @@ def validate_response(value, context):
         raise ValueError("An assessment requiring more evidence must remain uncertain.")
     return {**validate_result(response, context), "required_paths": list(dict.fromkeys(paths)),
             **({"required_base_paths": list(dict.fromkeys(base_paths))} if response_model(context) is AttributionResponse else {})}
+
+def history_context_policy(options):
+    """True when the request supplies each earlier assessment once; an unknown saved marker fails closed."""
+    value = options.get("_assessment_history_policy")
+    if value not in {None, HISTORY_CONTEXT_POLICY}:
+        raise ValueError("The saved assessment history policy is unsupported.")
+    return value == HISTORY_CONTEXT_POLICY
+
+
+def supplied_history(supplied):
+    """Remove exact repeats from the supplied history. A finding's snapshot repeats its assessment, and a
+    candidate that became a supplied finding repeats that finding's proposal and assessment."""
+    history = supplied.get("history", [])
+    assessments = [item["assessment"] for item in history if item.get("assessment")]
+    return {**supplied,
+            "history": [{**item, "snapshot": {key: value for key, value in item["snapshot"].items() if key != "assessment"}}
+                        if item.get("assessment") and item["snapshot"].get("assessment") == item["assessment"] else item
+                        for item in history],
+            "prior_candidates": [item for item in supplied.get("prior_candidates", [])
+                                 if not item.get("result") or item["result"] not in assessments]}
+
 
 def related_history(repo, env, head, snapshot, previous, stopped, renamed=None):
     if renamed is None:
