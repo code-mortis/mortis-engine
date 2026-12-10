@@ -209,6 +209,23 @@ def test_output_failure_preserves_saved_run_and_reports_recovery(repository, pro
     assert not list(path.parent.iterdir())
 
 
+@pytest.mark.parametrize("command", ["review", "scan"])
+def test_report_is_exported_when_the_terminal_output_fails(repository, provider, tmp_path, monkeypatch, command):
+    class ClosedPipe:
+        def write(self, text):
+            raise BrokenPipeError("closed pipe fixture")
+
+        def flush(self):
+            pass
+
+    path = tmp_path / "report.json"
+    with monkeypatch.context() as patch:
+        patch.setattr("sys.stdout", ClosedPipe())
+        assert cli.main([command, "--repo", str(repository), *(["--all"] if command == "review" else []),
+                         "--output", str(path)]) == 1
+    assert json.loads(path.read_text())["status"] == "completed"
+
+
 def test_text_scan_prints_a_file_level_problem_and_still_exports(repository, provider, tmp_path, monkeypatch, capsys):
     populate = scan_engine.Snapshot.populate
 

@@ -271,9 +271,11 @@ def run(args):
                                   connection=config.connection(name, profile), get_credentials=lambda: config.credentials(profile),
                                   on_plan=announce, profile=name, effort=args.effort, graph=args.graph, resume=args.resume,
                                   progress=progress, concurrency=args.concurrency, overrides=overrides)
-        # Print the saved result first so an export failure cannot hide it.
-        print(json.dumps(result, indent=2) if args.format == "json" else render(result), flush=True)
-        write_outputs(result, outputs)
+        # Print first so an export failure cannot hide the saved result; export even when printing fails.
+        try:
+            print(json.dumps(result, indent=2) if args.format == "json" else render(result), flush=True)
+        finally:
+            write_outputs(result, outputs)
     finally:
         print(f"Elapsed: {time.monotonic() - started:.1f}s", file=sys.stderr, flush=True)
     return 1 if result["status"] == "failed" else 2 if result["status"] == "partial" or result["coverage"]["waived"] else 0
