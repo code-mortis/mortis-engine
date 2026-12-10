@@ -163,6 +163,11 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             if not saved and options["review_sensitivity"] == "low_noise":
                 # Low noise excludes minor consequences, so its new runs keep the original scope.
                 options["_review_scope_policy"] = None
+            default_second_pass = options["second_pass"] is None
+            if default_second_pass:
+                # A comparison review needs the first pass only. A run saved before this default has no second pass.
+                compares = snap.mode == "commits" and any(options[key] for key in settings.COMPARISON_FLAGS)
+                options["second_pass"] = saved.get("second_pass", False) if saved else False if compares else "candidates"
             if concurrency is not None:
                 options["concurrency"] = settings.RepoSettings.model_validate({"concurrency": concurrency}, strict=True).concurrency
             connection = effective_connection(connection, options)
@@ -192,7 +197,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                 previous = history.previous_ids("review", scope)
                 decisions = triage_snapshot(history, "review", scope)
                 assessment_runs = history.previous_ids("assessment")
-                selection = comparison.decide(snap, options, history, previous,
+                # The default pass keeps the comparison signature of a review without one, so it stays a valid baseline.
+                selection = comparison.decide(snap, {**options, "second_pass": False} if default_second_pass else options,
+                    history, previous,
                     connection=[connection_identity, connection.get("_admission_key")], profile=profile,
                     graph=graph, decisions=decisions, assessments=assessment_runs, stopped=stopped
                 ) if snap.mode == "commits" else {}
@@ -210,6 +217,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "discovery_result_policy": options["_discovery_result_policy"],
                     "validation_recovery_policy": options["_validation_recovery_policy"],
                     "final_repair_policy": options["_final_repair_policy"],
+                    **({"second_pass": options["second_pass"]} if default_second_pass else {}),
                     "prompt_version": options["_prompt_version"],
                     "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],

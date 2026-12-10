@@ -68,7 +68,8 @@ def test_deleted_script_from_preview_through_assessment(repo, profile, monkeypat
     monkeypatch.setattr(gateway, "send", respond)
     assert cli.main(args) == 0
     result = json.loads(capsys.readouterr().out)
-    assert seen == ["analysis", "assessment", "summary"]
+    # The default second pass revisits the unit that has a candidate and repeats the same finding.
+    assert seen == ["analysis", "analysis", "assessment", "summary"]
     assert result["status"] == result["workflow_status"] == "completed"
     assert result["coverage"]["completed"] == []
     assert result["affected_callers"]["sites"][0]["status"] == "completed"

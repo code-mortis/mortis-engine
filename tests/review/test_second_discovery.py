@@ -24,7 +24,7 @@ def test_default_and_legacy_requests_are_unchanged_and_opt_in_is_strict(monkeypa
     before, = engine.prepare_batches(value, CONNECTION, OPTIONS, {})
     after, = engine.prepare_batches(value, CONNECTION, {**OPTIONS, "second_pass": False}, {})
     assert before.request == after.request
-    assert RepoSettings().second_pass is False
+    assert RepoSettings().second_pass is None
     with pytest.raises(ValidationError):
         RepoSettings(second_pass="true")
     calls = []
@@ -258,5 +258,61 @@ def test_cli_flag_keeps_its_bare_form_and_accepts_the_candidates_selection():
     assert parser.parse_args(["review", "--second-pass"]).second_pass == "all"
     assert parser.parse_args(["review", "--second-pass", "--head", "x"]).second_pass == "all"
     assert parser.parse_args(["review", "--second-pass=candidates"]).second_pass == "candidates"
+    assert parser.parse_args(["review", "--second-pass=off"]).second_pass == "off"
     with pytest.raises(SystemExit):
         parser.parse_args(["review", "--second-pass=other"])
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    (None, "candidates"), ({"incremental": True}, False), ({"skip_unchanged": True}, False),
+    ({"second_pass": False}, False), ({"second_pass": True}, True)])
+def test_new_review_selects_the_candidates_pass_unless_it_compares_or_opts_out(
+        repo, tmp_path_factory, monkeypatch, overrides, expected):
+    from mortis_engine.review import service
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("second-pass-state")))
+    base = commit(repo, {"app.py": "result = 1\n"})
+    head = commit(repo, {"app.py": "result = 1 / 0\n"})
+    seen = []
+
+    def capture(repo_, env, plan_, connection, options, credentials, **kwargs):
+        seen.append(options["second_pass"])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(engine, "run", capture)
+    with pytest.raises(KeyboardInterrupt):
+        service.review_commits(repo, base=base, head=head, connection=CONNECTION, get_credentials=dict,
+                               overrides=overrides)
+    with History(repo) as history:
+        run_id = history.list()[0]["id"]
+        saved = json.loads(history.row(run_id)["plan"])
+        default = "second_pass" not in (overrides or {})
+        assert saved.get("second_pass", "absent") == (expected if default else "absent")
+    with pytest.raises(KeyboardInterrupt):
+        service.review_local(repo, connection=CONNECTION, get_credentials=dict, resume=run_id)
+    with History(repo) as history:
+        # A run saved before the default existed has no recorded choice and keeps no second pass.
+        saved.pop("second_pass", None)
+        with history.db:
+            history.db.execute("UPDATE runs SET plan=? WHERE id=?", (json.dumps(saved), run_id))
+    with pytest.raises(KeyboardInterrupt):
+        service.review_local(repo, connection=CONNECTION, get_credentials=dict, resume=run_id)
+    assert seen == [expected, expected, expected if not default else False]
+
+
+def test_comparison_setting_keeps_the_default_pass_outside_a_commit_comparison(repo, tmp_path_factory, monkeypatch):
+    from mortis_engine.review import service
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("second-pass-state")))
+    commit(repo, {"mortis.toml": "[review]\nincremental = true\n", "app.py": "result = 1\n"})
+    (repo / "app.py").write_text("result = 1 / 0\n")
+    seen = []
+
+    def capture(repo_, env, plan_, connection, options, credentials, **kwargs):
+        seen.append(options["second_pass"])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(engine, "run", capture)
+    with pytest.raises(KeyboardInterrupt):
+        service.review_local(repo, connection=CONNECTION, get_credentials=dict)
+    assert seen == ["candidates"]

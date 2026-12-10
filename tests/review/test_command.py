@@ -88,7 +88,9 @@ def test_review_and_config_use_the_pinned_base_and_saved_profile(repo,
     assert (result["base_sha"], result["head_sha"], result["merge_base"]) == (base, head, ancestor)
     assert result["schema_version"] == "mortis.review/v1" and result["status"] == "completed"
     assert result["findings"][0]["evidence"][0]["quote"] == "price = 0"
-    assert result["usage"]["total_tokens"] == 51
+    # The default second pass adds one discovery request; its repeated finding adds no candidate.
+    assert result["usage"]["total_tokens"] == 84
+    assert result["second_pass"]["added_candidates"] == 0 and len(result["candidates"]) == 1
     assert result["candidates"][0]["result"]["verdict"] == "confirmed"
     assert "Possible findings found so far: 1" in out.err
     assert "Findings assessed: 1/1" in out.err and "Confirmed: 1" in out.err
@@ -98,7 +100,7 @@ def test_review_and_config_use_the_pinned_base_and_saved_profile(repo,
     text = capsys.readouterr().out
     assert "price.py:1-1" in text and "price = 0" in text
     assert "Excluded: 1." in text
-    assert seen == [("opencode-go", "override")] * 2
+    assert seen == [("opencode-go", "override")] * 4  # two reviews, each with the default second pass
     assert cli.main(["config", "show", "--base", "main"]) == 0
     assert json.loads(capsys.readouterr().out)["review"]["settings"]["model"] == "override"
 
