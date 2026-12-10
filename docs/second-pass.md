@@ -1,19 +1,24 @@
-# Optional second discovery pass
+# Second discovery pass
 
-`mortis review --second-pass` opts into one additional discovery pass. The trusted
-committed configuration can also set `[review].second_pass = true`, and Python
-callers can supply `overrides={"second_pass": True}`. The default is false. Resume
-uses the pinned configuration and saved overrides and rejects new overrides.
-Historical plans without this option continue with one discovery pass.
+A new review runs one additional discovery pass on the units whose first pass nominated
+at least one candidate. This is the `candidates` selection, and it is the default.
+`mortis review --second-pass=candidates` selects it explicitly.
+`mortis review --second-pass` (or `--second-pass=all`) revisits every reviewed unit, and
+`--second-pass=off` disables the pass. The trusted committed configuration can set
+`[review].second_pass` to `"candidates"`, `true` (every reviewed unit, as `all`) or `false`
+(no pass, as `off`); it has no `"all"` or `"off"` string. Python callers can supply
+the same value in `overrides`. A review with `incremental` or `skip_unchanged` runs no
+second pass unless one is selected, because a second pass needs the full comparison.
+Resume uses the pinned configuration and saved overrides and rejects new overrides.
+Plans saved before this default continue with one discovery pass. The default applies to
+`mortis review` and the `review_*` Python entry points. Hosts that call `engine.run`
+directly with their own options get no second pass unless they set `second_pass`.
 
-`--second-pass=candidates`, `[review].second_pass = "candidates"` or the same override
-value limits the pass to units whose first pass nominated at least one candidate.
+The `candidates` selection limits the pass to units whose first pass nominated at least one candidate.
 Other units keep their first-pass result; those that shared a request with a revisited
 unit stay in it as context. The report
 then carries `second_pass.selection = "candidates"`, and `second_pass.units` lists
-only the revisited units. In the live measurement below, units with a first-pass
-candidate produced 10 of the 12 golden defects that only the second pass found, for
-57% of its discovery tokens. This selection has no live measurement of its own.
+only the revisited units. The second live measurement below used this selection.
 
 This pass re-examines units whose first discovery completed validation, with the
 first candidates supplied as untrusted avoid-repeat context. It has separate task
@@ -50,7 +55,7 @@ duplicates, total tokens and measured spend on an independent frozen holdout wit
 human adjudication. The default token and spend ceilings are each twice the baseline.
 
 The engine regression is `tests/review/test_second_discovery.py`. The replay
-regressions live with the suite. The feature remains opt-in.
+regressions live with the suite.
 
 ## Live measurement
 
@@ -74,3 +79,24 @@ This is supporting evidence, not the prospective acceptance described above. An 
 judge replaced human adjudication, each arm ran once, the measured cost exceeds the
 default ceiling of twice the baseline, and provider failures interrupted the holdout
 run. Latency was not measured under controlled conditions.
+
+## Live measurement of the default selection
+
+On 2026-12-10 the `reviewbench` suite measured `--second-pass=candidates` on the dev set
+with a wheel built from Engine commit `11526bf`, two runs, against three one-pass runs of
+the wheel from commit `dd26d2d`. All runs used the same provider and model, and the same
+model judged them, so these numbers are not comparable with the table above.
+
+| Arm | Published findings | Golden defects found | Grounded precision | Grounded recall | Known tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| one pass (three runs) | 72, 76 and 62 | 32, 30 and 29 of 126 | 78.4%, 68.6% and 73.3% | 25.4%, 23.8% and 23.0% | 6.83M, 6.05M and 5.97M |
+| second pass, `candidates` (two runs) | 104 and 99 | 40 and 36 of 126 | 81.0% and 75.6% | 31.7% and 28.6% | 11.93M and 11.95M |
+
+The second discovery pass itself used about 2.0M tokens in the first run. Most of the
+added cost is assessment: 164 candidates against about 100, and each candidate is one
+assessment request (7.45M of the 11.93M tokens).
+
+Limits: one judge pass for each run, an LLM judge and no human adjudication, and the dev
+set only. The one-pass runs used an older commit; the commits between the two change no
+prompt. A provider credit failure stopped the first second-pass run, and 3 of its 12 PRs
+ran again with a second key. No holdout run exists for this selection.

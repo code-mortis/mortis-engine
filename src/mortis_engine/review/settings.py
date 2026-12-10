@@ -36,7 +36,8 @@ class RepoSettings(RunLimits):
     include_bot_prs: bool = False
     auto_resolve: bool = False
     # "candidates" limits the second pass to units whose first pass nominated a candidate.
-    second_pass: StrictBool | Literal["candidates"] = False
+    # None lets a new review choose: "candidates", or no second pass for an incremental or unchanged comparison.
+    second_pass: StrictBool | Literal["candidates"] | None = None
     incremental: bool = Field(default=False, strict=True)
     skip_unchanged: bool = Field(default=False, strict=True)
     model: str = Field(default="", max_length=150)

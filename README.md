@@ -305,12 +305,16 @@ caller relationship: Mortis requires a separate source read before accepting a
 citation. This works without Docker; aliases and dynamic access may be missed.
 See [symbol search limits](docs/review-improvements/3-symbol-search.md).
 
-The optional `--second-pass` experiment searches for additional candidates through the
-same analysis budget and normal assessment. It is disabled by default and can also be
-configured with `[review].second_pass = true`; resume retains the saved choice.
-`--second-pass=candidates` revisits only units whose first pass nominated a candidate. A failed
-second pass preserves validated first-pass results and reports incomplete analysis.
-See [the experiment](docs/second-pass.md) for limits and a live measurement. The offline replay suite and
+After the first analysis, a second discovery pass searches for additional candidates through the
+same analysis budget and normal assessment. By default it revisits only units whose first pass
+nominated a candidate (`--second-pass=candidates`). `--second-pass` (or `--second-pass=all`) revisits
+every reviewed unit, and `--second-pass=off` disables the pass. `[review].second_pass` accepts
+`"candidates"`, `true` and `false`. A review with `--incremental` or `--skip-unchanged` runs no second
+pass unless you select one, and a selected second pass uses the full comparison. `mortis config show`
+prints `"second_pass": null` when the repository does not set it. The pass about doubles
+token use and review time. Resume retains the saved choice, and a run saved before this default keeps
+no second pass. A failed second pass preserves validated first-pass results and reports incomplete analysis.
+See [the measurements](docs/second-pass.md) for limits and live results. The offline replay suite and
 recorded results are in the companion `mortis-benchmarks` project.
 
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.

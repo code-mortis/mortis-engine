@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reviews now run a second discovery pass by default. The pass revisits only the units where the first pass nominated a candidate (`second_pass = "candidates"`). On the ReviewBench dev set, two runs found 40 and 36 of 126 known defects, against 29 to 32 without the pass, with grounded precision of 81.0% and 75.6%. The pass about doubles token use and review time. Use `--second-pass=off` or `[review].second_pass = false` to disable it. A review with `--incremental` or `--skip-unchanged` runs no second pass unless you select one. A run started before the upgrade keeps no second pass on `--resume`. Hosts that call `engine.run` with their own options are not changed. Reports of default reviews now have the `second_pass` object, and a second pass that fails or reaches a configured token or time limit makes the review partial (exit status 2) with `second_pass_*` entries in `errors`; first-pass results stay. `mortis config show` prints `"second_pass": null` when the repository does not set it.
+- A new review with `review_sensitivity = "low_noise"` no longer reports low-severity issues such as style and formatting. Before, the prompt told the model to exclude minor consequences and also said that low-severity issues were in scope. Saved runs keep the scope they started with.
 - Scans now require Trivy 0.77.0. Upgrade Trivy before the next `mortis scan`.
 - Security scans work again for Go repositories. Trivy lists a Go main module without a version, and Mortis rejected the whole report. A dependency without a version now makes coverage partial and no longer fails the scan.
 - Trivy's notice that a severity came from another vendor no longer makes a scan partial. Other Trivy warnings still do.
