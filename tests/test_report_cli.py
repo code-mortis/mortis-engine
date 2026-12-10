@@ -9,6 +9,7 @@ from mortis_engine import cli, config, gateway
 from mortis_engine.cli import reports
 from mortis_engine.history import History
 from mortis_engine.schemas import Response, Usage
+from mortis_engine.security_scans import engine as scan_engine
 from mortis_engine.security_scans import service as scans
 
 
@@ -206,6 +207,20 @@ def test_output_failure_preserves_saved_run_and_reports_recovery(repository, pro
     assert f"Saved run: {run_id}" in captured.err
     assert not path.exists()
     assert not list(path.parent.iterdir())
+
+
+def test_text_scan_prints_a_file_level_problem_and_still_exports(repository, provider, tmp_path, monkeypatch, capsys):
+    populate = scan_engine.Snapshot.populate
+
+    def incomplete(item):
+        populate(item)
+        item.problems.append({"path": "big.py", "reason": "File exceeds the 4 MB evidence limit"})
+
+    monkeypatch.setattr(scan_engine.Snapshot, "populate", incomplete)
+    path = tmp_path / "scan.json"
+    assert cli.main(["scan", "--repo", str(repository), "--output", str(path)]) == 2
+    assert "big.py: File exceeds the 4 MB evidence limit" in capsys.readouterr().out
+    assert path.is_file()
 
 
 def test_waived_review_exports_with_original_exit_status(repository, provider, tmp_path, capsys):

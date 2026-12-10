@@ -54,7 +54,8 @@ def _run(args):
             coverage = result["coverage"]
             lines.append(f"Coverage: {coverage['completed_files']}/{coverage['selected_files']} files. Grade: {result['grade'] or 'unavailable'}")
             lines.extend(f"[{r['severity']}] {r['path']} — {r['title']} ({r['outcome']}, {r['id']})" for r in result["findings"])
-            lines.extend(result["problems"])
+            # File-level problems are rows with a path; the others are sentences.
+            lines.extend(p if isinstance(p, str) else f"{p['path']}: {p['reason']}" for p in result["problems"])
             if error := result["stages"]["trivy"].get("error"):
                 lines.append(error)
         elif args.command == "verify":
