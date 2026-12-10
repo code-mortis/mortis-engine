@@ -44,6 +44,8 @@ def test_go_main_module_without_a_version_does_not_reject_the_report():
     ("2026-12-09T20:59:30Z\tWARN\tUsing severities from other vendors for some vulnerabilities. Read https://trivy.dev", False),
     ("2026-12-09T20:59:30Z\tWARN\tUsing severities from other vendors for some vulnerabilities.\nt\tWARN\tParse error", True),
     ("2026-12-09T20:59:30Z\tERROR\tAnalysis failed", True),
+    ("2026-12-09T20:59:30Z\tERROR\t[terraform parser] Error parsing file\tfile_path=\"Using severities from other "
+     "vendors for some vulnerabilities./main.tf\"", True),
 ])
 def test_only_the_severity_source_notice_keeps_complete_coverage(tmp_path, monkeypatch, stderr, partial):
     item = npm_snapshot(tmp_path)
