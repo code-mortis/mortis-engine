@@ -248,14 +248,35 @@ def test_worktree_respects_the_default_global_ignore_file(repo, tmp_path_factory
                 contents(value, path)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot name a file with a backslash.")
-def test_untracked_invalid_path_is_excluded_without_stopping_the_snapshot(repo):
+def test_worktree_respects_a_configured_global_ignore_file_instead_of_the_default(repo, tmp_path_factory, monkeypatch):
     commit(repo, {"app.py": "x=1\n"})
-    (repo / "a\\b.py").write_text("y=2\n")
+    home = tmp_path_factory.mktemp("home")
+    (home / ".config/git").mkdir(parents=True)
+    (home / ".config/git/ignore").write_text("default.py\n")
+    (home / ".gitignore_global").write_text("configured.py\n")
+    (home / ".gitconfig").write_text("[core]\n\texcludesFile = ~/.gitignore_global\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL")
+    for name in ("configured.py", "default.py"):
+        (repo / name).write_text("y=2\n")
+    # A repository cannot choose which file on this computer Mortis reads.
+    git(repo, "config", "core.excludesFile", str(home / ".config/git/ignore"))
+    with snapshots.snapshot(repo, mode="worktree") as value:
+        assert contents(value, "default.py") == "y=2\n"
+        with pytest.raises(ValueError):
+            contents(value, "configured.py")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot create these names.")
+@pytest.mark.parametrize("name", ["a\\b.py", "Icon\r", "bad\x1b[31m.py"])
+def test_untracked_invalid_path_is_excluded_without_stopping_the_snapshot(repo, name):
+    commit(repo, {"app.py": "x=1\n"})
+    (repo / name).write_text("y=2\n")
     (repo / "kept.py").write_text("z=3\n")
     with snapshots.snapshot(repo, mode="worktree") as value:
         assert contents(value, "kept.py") == "z=3\n"
-        assert {"path": "a\\b.py", "reason": "excluded"} in value.excluded
+        assert {"path": name, "reason": "excluded"} in value.excluded
 
 
 def test_filters_hooks_fsmonitor_and_environment_do_not_execute(repo, tmp_path, monkeypatch):

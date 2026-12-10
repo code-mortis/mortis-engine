@@ -63,21 +63,30 @@ def _index(repo, env, git_dir):
         common = (git_dir / source._read_local(git_dir / "commondir", 4096).decode("utf-8").strip()).resolve(strict=True)
     exclude = common / "info/exclude"
     patterns = source._read_local(exclude, 512_000) if exclude.exists() else b""
-    patterns += _global_ignore()
+    patterns += _global_ignore(repo, env)
     if patterns:
         (repo / "info").mkdir(exist_ok=True)
         (repo / "info/exclude").write_bytes(patterns)
     env["GIT_INDEX_FILE"] = str(repo / "index")
 
 
-def _global_ignore():
-    """Return the user's own default global ignore patterns; Git runs without user config."""
-    # shortcut: only the default global ignore path is read, honor core.excludesFile if users report it
+def _global_ignore(repo, env):
+    """Return the user's own global ignore patterns; every other Git command runs without user config."""
     configured = os.environ.get("XDG_CONFIG_HOME", "")
     try:
         base = Path(configured) if os.path.isabs(configured) else Path.home() / ".config"
+        path = base / "git/ignore"
+        user_env = {key: value for key, value in env.items() if key != "GIT_CONFIG_GLOBAL"}
+        user_env.update({key: os.environ[key] for key in ("XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL") if key in os.environ},
+                        HOME=str(Path.home()))
+        try:
+            # Like Git, a configured file replaces the default one. The working directory is the isolated repository.
+            path = Path(source.git(repo, user_env, "config", "--global", "--includes", "--type=path", "--get",
+                                   "core.excludesFile").removesuffix("\n"))
+        except ValueError:
+            pass  # Not configured.
         # Dotfile managers often symlink this file; it is user configuration, not repository data.
-        return b"\n" + source._read_local((base / "git/ignore").resolve(strict=True), 512_000)
+        return b"\n" + source._read_local(path.resolve(strict=True), 512_000) if path.is_absolute() else b""
     except (OSError, RuntimeError, ValueError):
         # A missing, unreadable or oversized file keeps the repository's own ignore rules only.
         return b""
@@ -241,10 +250,9 @@ def _local_tree(repo, env, root, git_dir, mode, stopped, options, rules, target)
         try:
             source.repository_path(path)
         except ValueError:
-            # Tracked paths and names with control characters, unsafe to report, still stop the snapshot.
-            if path in staged or not path.isprintable():
+            if path in staged:
                 raise
-            # An untracked name Git accepts but the snapshot cannot hold, such as one with a backslash.
+            # An untracked name Git accepts but the snapshot cannot hold, such as one with a backslash or Finder's "Icon\r".
             excluded.append({"path": path, "reason": "excluded"})
             continue
         if not planning.allowed_path(path, options, rules):
