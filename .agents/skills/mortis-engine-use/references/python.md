@@ -147,3 +147,33 @@ the same function `mortis review` uses. Save the returned options with the run a
 pass them back on resume; a saved run keeps its own policies after an upgrade.
 `mortis_engine.security.check_new_secret(value, name)` applies the 8-character
 minimum to a credential before the host saves it.
+
+## Workflows on a host session
+
+A host with its own jobs and storage runs the Engine workflows with a session that
+dispatches each request on those jobs.
+
+```python
+from mortis_engine.review import workflows
+from mortis_engine.review.errors import Cancelled
+from mortis_engine.workflow import Session
+
+class HostSession(Session):
+    async def send(self, stage, key, request, *, client, timeout_at, token_budget, stopped, accept):
+        response = await run_durable_task(stage, key, request)  # the host's own dispatch
+        return accept(response)
+
+def stopped():
+    if job_was_cancelled():
+        raise Cancelled("cancelled")  # reaches the caller; never a failed unit
+    return False
+
+result = await workflows.verify_finding(repo, env, finding, original_sha, head_sha, options,
+                                        HostSession(connection, credentials), stopped=stopped)
+```
+
+`workflows.assess_candidate`, `generate_summary`, `generate_background`,
+`security_scans.service.scan` and `review.execution.execute` take the same session and
+`stopped`. `scan(on_unit=...)` and `execute(on_outcome=...)` report each result when it
+arrives. `scanner.use_identity_key(key)` and the `scanner.trivy` keywords select the
+identity secret and the Trivy installation of the host.

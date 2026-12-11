@@ -655,6 +655,22 @@ applies the minimum length to an API key or extra header value before a profile 
 a value that the profile keeps from before. It accepts an empty value, so reject a missing credential
 separately.
 
+A host can also run the workflows themselves on its own jobs and storage:
+
+- **Session.** Subclass `mortis_engine.workflow.Session` and override `send`, which dispatches one
+  prepared request and returns `accept(response)`. The Engine keeps the request text, the schema, the
+  validation and the repair attempt.
+- **Cancellation.** Pass `stopped` to `workflows.verify`, `postprocess`, `generate_summary`,
+  `generate_background`, `scan` and `execution.execute`. Raise `mortis_engine.review.errors.Cancelled`
+  from the callback or from the session. It is never recorded as a failed unit.
+- **Units.** `workflows.verify_finding` and `workflows.assess_candidate` run one finding or one
+  candidate. `scan(on_unit=...)` and `execute(on_outcome=...)` report each result when it arrives.
+- **Host inputs.** `planning.plan_review(rules=..., instructions_for=..., batch_by_file=...)`,
+  `generate_summary(previous=..., previous_paths=...)`,
+  `generate_background(instructions=..., schema=..., validate=..., evidence=...)`,
+  `scan(advisory_lookup=..., history_for=...)`, `scanner.trivy(binary=..., version=..., cache_dir=...,
+  env=..., run=...)` and `scanner.use_identity_key(key)`.
+
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing and
 [SECURITY.md](SECURITY.md) to report a vulnerability privately. Release preparation,
 GitHub settings and PyPI setup are documented in [docs/releasing.md](docs/releasing.md).
