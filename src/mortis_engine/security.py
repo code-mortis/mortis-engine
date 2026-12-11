@@ -95,8 +95,8 @@ def clean_text(value: str, secrets: Iterable[str] = (), *, preserve_lines: bool 
         (match.span() for match in _INSTALLATION_TOKEN.finditer(value)),
     ]
     # A credential saved with surrounding whitespace can appear without it; a short trimmed form is ordinary text.
-    trimmed = {stored.strip() for stored in secrets if stored and len(stored.strip()) >= MIN_SECRET_CHARS}
-    for secret in set(filter(None, secrets)) | trimmed:
+    stored = set(filter(None, secrets))
+    for secret in stored | {value.strip() for value in stored if len(value.strip()) >= MIN_SECRET_CHARS}:
         lines = secret.split("\n") if preserve_lines else [secret]
         spans.append(_literal_spans(value, lines, "\n"))
         if preserve_lines:
