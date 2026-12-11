@@ -21,6 +21,13 @@ INSTRUCTIONS = (
     "modify files or reproduce secrets."
 )
 
+KEEP_INSTRUCTIONS = (
+    " previous_summary describes an earlier revision of this change. If it still accurately describes the "
+    "complete supplied change, set unchanged to true and repeat it. Set unchanged to false and write a new summary "
+    "only when the change makes it inaccurate or incomplete."
+)
+
+
 class SummaryUnavailable(ValueError):
     """A safe explanation generated locally, never a provider response."""
 
@@ -162,7 +169,23 @@ def _permitted_scope(repo, env, run, stopped, affected):
     return merge_base, primary & allowed, affected
 
 
-def build_context(repo, env, run, stopped, *, affected=None):
+def still_valid(previous, previous_paths, context):
+    """Return the earlier summary when it can be offered for this scope, else None.
+
+    A path outside the earlier scope is a change that summary never described, and a summary that no
+    longer validates would lose a group or its diagram.
+    """
+    if not previous or not set(context["paths"]) <= set(previous_paths):
+        return None
+    check = dict(context)
+    try:
+        previous = validate_result(previous, check)
+    except (ValueError, TypeError, KeyError):
+        return None
+    return None if check.get("diagram_warning") else previous
+
+
+def build_context(repo, env, run, stopped, *, affected=None, reserve=0):
     merge_base, primary, affected = _permitted_scope(repo, env, run, stopped, affected)
     paths = sorted(primary)
     if not paths and not (affected or {}).get("triggers"):
@@ -173,7 +196,8 @@ def build_context(repo, env, run, stopped, *, affected=None):
     context = {"paths": paths, "base_sha": run.base_sha, "head_sha": run.head_sha,
                "language": run.config["settings"]["language"], "limited_context": False,
                "sources": {}, "diff": ""}
-    allowance = limit - len(json.dumps(context).encode()) - 4096
+    # `reserve` keeps room for text that the caller adds to the context, such as an earlier summary.
+    allowance = limit - len(json.dumps(context).encode()) - 4096 - reserve
     if allowance < len(paths) * 80:
         raise SummaryUnavailable("The changed-file inventory exceeds the summary context limit; no usable summary context could fit.")
     per_file = min(12000, allowance // max(len(paths), 1))
@@ -190,7 +214,7 @@ def build_context(repo, env, run, stopped, *, affected=None):
         details = {"triggers": [], "sites": [], "limits_reached": affected.get("limits_reached", [])}
         context["limited_context"] |= "sites" not in affected
         context["affected_callers"] = details
-        remaining = limit - len(json.dumps(context).encode()) - 4096
+        remaining = limit - len(json.dumps(context).encode()) - 4096 - reserve
         for trigger in affected["triggers"]:
             path = trigger["path"]
             row = {key: trigger[key] for key in ("path", "status", "new_path")}

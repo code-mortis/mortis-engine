@@ -47,9 +47,14 @@ PATH_PATTERNS = [pattern for pattern in MANDATORY if pattern != f"**/{REVIEW_TOO
 TEXT_CONTEXT = [f"**/*.{ext}" for ext in "md markdown mdx rst txt adoc json yaml yml toml sql html css astro".split()]
 
 
-def patterns(value=""):
-    if not isinstance(value, str) or len(value) > 4000:
-        raise ValueError("Additional file exclusions must be at most 4,000 characters.")
+SOURCE_PATTERN_CHARS = 4000
+# A host joins organization and repository patterns. Only such merged values use this bound.
+MERGED_PATTERN_CHARS = 2 * SOURCE_PATTERN_CHARS + 1
+
+
+def patterns(value="", *, limit=MERGED_PATTERN_CHARS):
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError(f"Additional file exclusions must be at most {limit:,} characters.")
     result = sorted({p.strip() for p in re.split(r"[,\n]", value) if p.strip()})
     if any(p.startswith("!") for p in result):
         raise ValueError("Additional file exclusions only remove files; inclusion overrides are not allowed.")
@@ -79,6 +84,11 @@ def key_file(name):
     return bool(secret) and (not suffixes or suffixes[-1] not in SOURCE_SUFFIXES)
 
 
+def additionally_excluded(path, rules=None):
+    """True when the additional exclusions of the settings match the path."""
+    return any(matches(path, pattern) for pattern in (rules or {}).get("exclusions", []))
+
+
 def excluded(path, rules=None):
     parts = PurePosixPath(path).parts
     if (not parts or path.startswith("/") or PurePosixPath(path).as_posix() != path or "\\" in path
@@ -88,4 +98,4 @@ def excluded(path, rules=None):
             or any(fnmatchcase(part.lower(), REVIEW_TOOL_DIR) for part in parts[:-1])
             or any(matches(value.lower(), pattern) for value in (path, template_source_path(path))
                 for pattern in PATH_PATTERNS)
-            or any(matches(path, pattern) for pattern in (rules or {}).get("exclusions", [])))
+            or additionally_excluded(path, rules))

@@ -17,6 +17,10 @@ from .review.context import sanitize
 from .schemas import Message, Request, Response, Usage
 
 
+class StageResultError(ValueError):
+    """The provider result failed validation again after the repair attempt."""
+
+
 class _BudgetReserved(Exception):
     def __init__(self, settled):
         self.settled = settled
@@ -294,4 +298,4 @@ class Session:
                 repair = "Return the complete result conforming to the supplied schema, permitted paths and citation ranges."
                 request = request.model_copy(update={"messages": [*request.messages, Message(role="user", content=repair
                     + (" Check field " + value["field"] if value.get("field") else ""))]})
-        raise ValueError("The provider result failed the stage evidence contract after repair.")
+        raise StageResultError("The provider result failed the stage evidence contract after repair.")

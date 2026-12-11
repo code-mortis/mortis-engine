@@ -14,6 +14,9 @@ from . import file_policy, planning, source_lines
 from . import source as git_source
 from .workflow_contracts import VerificationResult
 
+# Runs with this marker ask for the explanations in the configured language.
+LANGUAGE_POLICY = "language/v1"
+
 TEST_EVIDENCE_INSTRUCTIONS = (
     "Tests may clarify a contract only through their supplied inputs, assertions and conditions; their "
     "presence is not proof they passed or that they cover another trigger. "

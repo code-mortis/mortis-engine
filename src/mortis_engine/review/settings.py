@@ -73,7 +73,7 @@ class RepoSettings(RunLimits):
     @field_validator("exclusions")
     @classmethod
     def deny_only_exclusions(cls, value):
-        file_policy.patterns(value)
+        file_policy.patterns(value, limit=file_policy.SOURCE_PATTERN_CHARS)
         return value
 
     @field_validator("model")

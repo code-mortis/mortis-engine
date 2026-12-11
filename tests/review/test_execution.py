@@ -749,3 +749,52 @@ def test_invalid_result_of_a_shared_batch_is_narrowed_to_single_units(monkeypatc
         assert "did not pass validation" in request.instructions and not request.tools
         assert request.max_output_tokens == calls[0].max_output_tokens
         assert all("previous_result_draft" not in message.content for message in request.messages)
+
+
+def test_a_host_authorizes_each_source_read_and_saves_each_unit_outcome(monkeypatch):
+    from mortis_engine.review import execution
+    from mortis_engine.schemas import ToolCall
+
+    calls, authorized, outcomes = [], [], []
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(request)
+        if len(calls) == 1:
+            return Response(tool_calls=[ToolCall(id="read", name="read_source", arguments={
+                "path": "app0.py", "start_line": 1, "end_line": 1})], usage=Usage(total_tokens=10))
+        return final(request)
+
+    def revoke():
+        authorized.append(True)
+        raise ValueError("The installation lost access.")
+
+    monkeypatch.setattr(gateway, "send", send)
+    value = plan(2)
+    prepared = engine.prepare_batches(value, CONNECTION, OPTIONS, {})
+    # The production source reader asks the host before it reads.
+    state, _, _ = execution.execute(None, {}, value, prepared, {}, authorize=revoke,
+                                    on_outcome=lambda key, outcome, discovery: outcomes.append(
+                                        (key, outcome.get("error", outcome["status"]), discovery)))
+    assert state == "partial" and authorized == [True]
+    assert outcomes == [("unit-0", "source_unavailable", 1), ("unit-1", "completed", 1)]
+
+
+def test_an_error_of_the_host_outcome_store_is_not_an_invalid_result(monkeypatch):
+    from mortis_engine.review import execution
+
+    calls, saves = [], []
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(request)
+        return final(request)
+
+    def save(key, outcome, discovery):
+        saves.append(outcome["status"])
+        if len(saves) == 1:
+            raise ValueError("The host store is locked.")
+
+    monkeypatch.setattr(gateway, "send", send)
+    value = plan()
+    execution.execute(None, {}, value, engine.prepare_batches(value, CONNECTION, OPTIONS, {}), {}, on_outcome=save)
+    # No repair request: the valid result is not sent back to the model.
+    assert len(calls) == 1 and saves == ["completed"]

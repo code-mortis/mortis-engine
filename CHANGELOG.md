@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Hosts that run their own jobs, such as the Code Mortis app, can now run the Engine workflows without a copy of them. `mortis` commands do not change, except where a line below says so.
+  - **Session.** A host subclasses `mortis_engine.workflow.Session` and overrides `send`, which dispatches one prepared request. `ask`, the repair attempt, the request text and the strict schema stay in the Engine. `ask` raises `workflow.StageResultError`, a `ValueError`, when the result fails validation again after the repair attempt.
+  - **Cancellation.** `workflows.verify`, `postprocess`, `generate_summary`, `generate_background`, `security_scans.service.scan` and `execution.execute` take a `stopped` callback. A host raises `mortis_engine.review.errors.Cancelled` from the callback or from its session. `Cancelled` is not a `ValueError`: no workflow records it as a failed unit, and it always reaches the caller. In the review workflows, a callback that returns true raises `Cancelled`.
+  - **One unit at a time.** `workflows.verify_finding` and `workflows.assess_candidate` verify one finding and assess one candidate, for a host that keeps its own rows and schedule.
+  - **Summary.** `generate_summary(previous=..., previous_paths=...)` offers the summary of an earlier revision to the model, which keeps it word for word when it still describes the complete change.
+  - **Background.** `generate_background` accepts `instructions`, `schema`, `validate` and `evidence`, for a host that asks for more fields in the same request.
+  - **Planning.** `planning.plan_review` accepts resolved `rules`, `instructions_for(path)` and `batch_by_file`. The option `_trusted_rule_path` names a JSON rule file that is read at the trusted base. When the file is absent there, the plan has no project rules.
+  - **Review loop.** `execution.execute` accepts `authorize`, called on a worker thread before each source read that the model requests, and `on_outcome(unit_key, outcome, discovery_pass)`, called when a unit result arrives.
+  - **Scans.** `scan` accepts `advisory_lookup`, `history_for` and `on_unit`, which receives each analyzed unit, assessed candidate and verification. `scanner.trivy` accepts `binary`, `version`, `cache_dir`, `env` and `run`. `scanner.use_identity_key` replaces the local key file with the secret of the host, so saved secret identities stay valid.
+  - **Model discovery.** `discovery.list_models` raises `DiscoveryError`, a `ValueError` with a `status`: `disconnected`, `unsupported` or `unavailable`. An endpoint that the policy refuses is `unavailable`.
+  - **Exclusions.** Workflows accept a merged exclusion text of up to 8,001 characters. Repository settings keep the 4,000-character limit.
+- A new review and a new `mortis verify` ask for verification explanations in the configured `language`. Runs started before the upgrade keep their request on `--resume`.
+- A security scan with a time limit above five minutes can now use it. Before, Trivy stopped itself after five minutes.
+- A repository path that cannot be used as evidence, for example one with a backslash, no longer stops a security scan. The scan reports the path as a problem and is partial.
+- The coverage of a security scan names the files that the `exclusions` setting removed from AI analysis. Before, it gave them the reason for unsupported file types.
+
 ## 0.1.19 - 2026-12-11
 
 - New public module `mortis_engine.review.run_policy` for hosts that plan their own review runs, such as the Code Mortis app. `new_run` returns the policy markers and the resolved second pass of a new run. `mortis review` now takes them from the same function, so its behavior does not change. `new_run` rejects a `review_sensitivity` or `second_pass` value that repository settings do not allow. A host that saves these options with each run adopts new Engine policies with the upgrade, and its saved runs keep their own.
