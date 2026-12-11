@@ -16,13 +16,13 @@ from mortis_engine.workflow import Session
 
 from . import (
     assessment,
-    assessment_policy,
     comparison,
     context,
     engine,
     file_policy,
     planning,
     policy,
+    run_policy,
     settings,
     snapshots,
     source,
@@ -109,45 +109,46 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
         with _inputs(history, repository, mode, base, head, resume, overrides) as (snap, saved):
             continuous = continuous_assessment(saved)
             options = settings.load(snap.repo, snap.env, snap.settings_sha)
+            new = run_policy.new_run()
             full_tree_source_policy = saved.get("full_tree_source_policy") if saved else planning.FULL_TREE_SOURCE_POLICY
             source_tool_policy = saved.get("source_tool_policy", "bounded-reads/v2") if saved else engine.SOURCE_TOOL_POLICY
-            attribution = saved.get("assessment_attribution") if saved else assessment.ATTRIBUTION_VERSION
-            options["_evidence_policy"] = planning.saved_evidence_policy(saved) if saved else planning.EVIDENCE_POLICY
+            attribution = saved.get("assessment_attribution") if saved else new["_assessment_attribution"]
+            options["_evidence_policy"] = planning.saved_evidence_policy(saved) if saved else new["_evidence_policy"]
             planning.supports_test_evidence(options)
-            options["_test_target_policy"] = saved.get("test_target_policy") if saved else planning.TEST_TARGET_POLICY
+            options["_test_target_policy"] = saved.get("test_target_policy") if saved else new["_test_target_policy"]
             planning.reviews_tests(options)
-            options["_source_line_policy"] = saved.get("source_line_policy") if saved else source_lines.POLICY
-            key_policy = saved.get("assessment_task_key_policy") if saved else workflows.ASSESSMENT_TASK_KEY_POLICY
+            options["_source_line_policy"] = saved.get("source_line_policy") if saved else new["_source_line_policy"]
+            key_policy = saved.get("assessment_task_key_policy") if saved else new["_assessment_task_key_policy"]
             if key_policy not in (None, workflows.ASSESSMENT_TASK_KEY_POLICY):
                 raise ValueError("The saved assessment task key policy is unsupported.")
             options["_assessment_task_key_policy"] = key_policy
             if saved and "evidence_policy" not in saved:
                 options["_unmarked_verification_policy"] = True
-            options["_discovery_result_policy"] = saved.get("discovery_result_policy") if saved else engine.DISCOVERY_RESULT_POLICY
+            options["_discovery_result_policy"] = saved.get("discovery_result_policy") if saved else new["_discovery_result_policy"]
             if options["_discovery_result_policy"] not in {None, engine.DISCOVERY_RESULT_POLICY}:
                 raise ValueError("The saved discovery result policy is unsupported.")
             options["_validation_recovery_policy"] = (saved.get("validation_recovery_policy") if saved
-                                                      else engine.VALIDATION_RECOVERY_POLICY)
+                                                      else new["_validation_recovery_policy"])
             if options["_validation_recovery_policy"] not in {None, engine.VALIDATION_RECOVERY_POLICY}:
                 raise ValueError("The saved validation recovery policy is unsupported.")
             # Saved runs without the marker keep the original exclusion of style and optional issues.
-            options["_review_scope_policy"] = saved.get("review_scope_policy") if saved else policy.REVIEW_SCOPE_POLICY
+            options["_review_scope_policy"] = saved.get("review_scope_policy") if saved else new["_review_scope_policy"]
             policy.review_scope(options)
             # Saved runs without the marker keep the repeated history in their assessment requests.
             options["_assessment_history_policy"] = (saved.get("assessment_history_policy") if saved
-                                                     else assessment.HISTORY_CONTEXT_POLICY)
+                                                     else new["_assessment_history_policy"])
             assessment.history_context_policy(options)
-            options["_final_repair_policy"] = saved.get("final_repair_policy") if saved else engine.FINAL_REPAIR_POLICY
+            options["_final_repair_policy"] = saved.get("final_repair_policy") if saved else new["_final_repair_policy"]
             if options["_final_repair_policy"] not in {None, engine.FINAL_REPAIR_POLICY}:
                 raise ValueError("The saved final repair policy is unsupported.")
             # Unmarked saved runs began with the v2 prompt; their units and requests keep that identity.
-            options["_prompt_version"] = saved.get("prompt_version", "mortis-pr-prompt/v2") if saved else engine.PROMPT_VERSION
+            options["_prompt_version"] = saved.get("prompt_version", "mortis-pr-prompt/v2") if saved else new["_prompt_version"]
             if options["_prompt_version"] not in {"mortis-pr-prompt/v2", engine.PROMPT_VERSION}:
                 raise ValueError("The saved PR prompt version is unsupported.")
             # A resumed run keeps the assessment policy it started with.
             options["_assessment_policy"] = (workflows.saved_assessment_policy(saved, prefix="") if saved
-                                             else assessment_policy.ASSESSMENT_POLICY)
-            options["_affected_caller_policy"] = saved.get("affected_caller_policy") if saved else planning.AFFECTED_CALLER_POLICY
+                                             else new["_assessment_policy"])
+            options["_affected_caller_policy"] = saved.get("affected_caller_policy") if saved else new["_affected_caller_policy"]
             planning.affected_caller_policy(options)
             if attribution not in {None, assessment.LEGACY_ATTRIBUTION_VERSION, assessment.ATTRIBUTION_VERSION}:
                 raise ValueError("The saved assessment attribution version is unsupported.")
@@ -164,14 +165,15 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "max_files": 1000, "max_file_bytes": 1048576, "max_source_bytes": 8388608,
                 }), strict=True).model_dump()
             settings.apply_overrides(options, overrides)
-            if not saved and options["review_sensitivity"] == "low_noise":
-                # Low noise excludes minor consequences, so its new runs keep the original scope.
-                options["_review_scope_policy"] = None
             default_second_pass = options["second_pass"] is None
-            if default_second_pass:
-                # A comparison review needs the first pass only. A run saved before this default has no second pass.
+            if not saved:
+                # The sensitivity and the comparison are known only after the overrides.
                 compares = snap.mode == "commits" and any(options[key] for key in settings.COMPARISON_FLAGS)
-                options["second_pass"] = saved.get("second_pass", False) if saved else False if compares else "candidates"
+                options.update(run_policy.new_run(review_sensitivity=options["review_sensitivity"],
+                                                  second_pass=options["second_pass"], compares=compares))
+            elif default_second_pass:
+                # A run saved before the default second pass has none.
+                options["second_pass"] = saved.get("second_pass", False)
             if concurrency is not None:
                 options["concurrency"] = settings.RepoSettings.model_validate({"concurrency": concurrency}, strict=True).concurrency
             connection = effective_connection(connection, options)

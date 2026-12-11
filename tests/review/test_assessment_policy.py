@@ -125,3 +125,8 @@ def test_resume_keeps_the_saved_assessment_policy(repo, tmp_path_factory, monkey
     with pytest.raises(KeyboardInterrupt):
         service.review_local(repo, connection=CONNECTION, get_credentials=dict, resume=run_id)
     assert seen == [expected]
+
+
+def test_a_recurrence_reopens_a_resolved_finding_and_keeps_user_triage():
+    assert assessment_policy.status_on_recurrence("resolved") == "open"
+    assert [assessment_policy.status_on_recurrence(status) for status in ("open", "dismissed")] == ["open", "dismissed"]

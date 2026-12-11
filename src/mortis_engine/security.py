@@ -8,9 +8,21 @@ from collections.abc import Iterable
 from heapq import merge
 from urllib.parse import urlsplit
 
+MIN_SECRET_CHARS = 8
+
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def check_new_secret(value: str, name: str = "API keys") -> None:
+    """Reject a new credential short enough that redaction would often remove ordinary text.
+
+    The minimum is a heuristic: a common 8-character value such as `password` still passes.
+    """
+    # Redaction replaces every occurrence of the value, so a short one would corrupt paths and source.
+    if value and len(value.strip()) < MIN_SECRET_CHARS:
+        raise ValueError(f"{name} must have at least {MIN_SECRET_CHARS} characters.")
 
 
 class EndpointLookupError(ValueError):
@@ -71,7 +83,8 @@ def _literal_spans(text, lines, separator):
     while start >= 0:
         end = start + len(literal)
         for line in lines:
-            yield start, start + len(line)
+            if line:  # An empty line of a multi-line secret has no text to redact.
+                yield start, start + len(line)
             start += len(line) + len(separator)
         start = text.find(literal, end)
 
@@ -84,7 +97,9 @@ def clean_text(value: str, secrets: Iterable[str] = (), *, preserve_lines: bool 
         (match.span() for match in _PREFIXED_TOKEN.finditer(value)),
         (match.span() for match in _INSTALLATION_TOKEN.finditer(value)),
     ]
-    for secret in set(filter(None, secrets)):
+    # A credential saved with surrounding whitespace can appear without it; a short trimmed form is ordinary text.
+    stored = set(filter(None, secrets))
+    for secret in stored | {item.strip() for item in stored if len(item.strip()) >= MIN_SECRET_CHARS}:
         lines = secret.split("\n") if preserve_lines else [secret]
         spans.append(_literal_spans(value, lines, "\n"))
         if preserve_lines:

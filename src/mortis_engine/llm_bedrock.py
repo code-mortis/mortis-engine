@@ -38,6 +38,9 @@ def _session(profile):
     return session, threading.Lock()
 
 
+aws_session = _session  # Stable name for hosts that sign their own Bedrock requests.
+
+
 def _prepare(connection, credentials, body):
     options = connection.get("options", {})
     session, lock = _session(options.get("aws_profile"))
