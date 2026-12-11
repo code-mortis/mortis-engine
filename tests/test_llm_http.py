@@ -235,6 +235,14 @@ def test_anthropic_caches_the_shared_prefix_and_only_the_tool_loop_tail():
         messages = llm_http.encode_request("anthropic", connection("anthropic"), query)["messages"]
         assert messages[-1]["content"][-1]["cache_control"] == marker
         assert json.dumps(messages).count("cache_control") == 1
+    # An endpoint that rejects breakpoints gets the earlier wire form, including the grammar fallback.
+    plain = connection("anthropic", prompt_caching=False)
+    body = llm_http.encode_request("anthropic", plain, followup.model_copy(update={
+        "instructions": "trusted instructions", "output_schema": SCHEMA}))
+    assert body["system"] == "trusted instructions" and "cache_control" not in json.dumps(body)
+    assert llm_http._without_grammar(body, SCHEMA)["system"].startswith("trusted instructions\n\nReply with only")
+    with pytest.raises(ValidationError, match="prompt_caching"):
+        ConnectionInput(**{**connection("anthropic", prompt_caching="no"), "name": "work"})
 
 
 @pytest.mark.parametrize("key", ["model", "messages.0.content", "tools.0.function.parameters",

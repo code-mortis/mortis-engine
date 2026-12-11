@@ -581,6 +581,7 @@ Use `--headers-env '{}'` to clear extra headers. A supplied `--options` object r
 | --- | --- |
 | `timeout_sec` | Provider request timeout, 5–900 seconds |
 | `prompt_token_ceiling` | Conservative input ceiling per request, 4,096–2,000,000 tokens |
+| `prompt_caching` | `false` stops the cache breakpoints in Anthropic and Bedrock requests, for an endpoint or model that rejects them. The default is `true` |
 | `retry_codes` | Provider HTTP 4xx codes classified as retryable by the transport |
 | `extra_body` | Additional provider request fields, subject to validation of engine-managed inputs, output and authentication |
 | `auth_header` | Custom authentication header name |

@@ -116,7 +116,9 @@ def encode_converse(connection, request):
         message["content"] = converted
     body = {"messages": messages}
     if "system" in source:
-        body["system"] = [{"text": source.pop("system")[0]["text"]}, {"cachePoint": {"type": "default"}}]
+        system = source.pop("system")
+        body["system"] = [{"text": system}] if isinstance(system, str) else [
+            {"text": system[0]["text"]}, {"cachePoint": {"type": "default"}}]
     config = {target: source.pop(key) for key, target in {
         "max_tokens": "maxTokens", "temperature": "temperature", "top_p": "topP", "stop_sequences": "stopSequences",
     }.items() if key in source}

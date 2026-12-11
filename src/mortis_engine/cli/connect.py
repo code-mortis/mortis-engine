@@ -16,7 +16,7 @@ from mortis_engine.schemas import ConnectionInput
 from mortis_engine.security import clean_text
 
 PROTOCOLS = ("openai", "openai-responses", "anthropic", "anthropic-bedrock")
-OPTIONS = "timeout_sec, prompt_token_ceiling, retry_codes, extra_body, auth_header, aws_region, aws_profile"
+OPTIONS = "timeout_sec, prompt_token_ceiling, prompt_caching, retry_codes, extra_body, auth_header, aws_region, aws_profile"
 MIN_API_KEY_CHARS = 8
 
 

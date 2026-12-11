@@ -129,10 +129,11 @@ def _without_grammar(body, schema):
     instruction = ("Reply with only one JSON object that satisfies the JSON Schema below. The first character of your "
                    "reply must be { and the last must be }. Write no text, Markdown or code fence before or after it.\n"
                    + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
-    if body.get("system"):
-        body["system"][0]["text"] += f"\n\n{instruction}"
+    system = body.get("system")
+    if isinstance(system, list):
+        system[0]["text"] += f"\n\n{instruction}"
     else:
-        body["system"] = instruction
+        body["system"] = f"{system}\n\n{instruction}" if system else instruction
     return body
 
 
@@ -287,7 +288,9 @@ def encode_request(protocol: str, connection: dict, request: Request) -> dict:
                 messages[-1]["content"].extend(blocks)
             else:
                 messages.append({"role": role, "content": blocks})
-        if request.tools and messages and messages[-1]["role"] == "user" and messages[-1]["content"]:
+        # An endpoint or model that rejects cache breakpoints keeps the plain request form.
+        caching = connection.get("options", {}).get("prompt_caching", True)
+        if caching and request.tools and messages and messages[-1]["role"] == "user" and messages[-1]["content"]:
             # A tool loop resends its history each round; cache it up to the newest block.
             messages[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
         body.update(messages=messages)
@@ -295,7 +298,7 @@ def encode_request(protocol: str, connection: dict, request: Request) -> dict:
             body["max_tokens"] = request.max_output_tokens
         if request.instructions:
             # Tools render before system, so this one breakpoint caches both for every request that shares them.
-            body["system"] = [{"type": "text", "text": request.instructions, "cache_control": {"type": "ephemeral"}}]
+            body["system"] = [{"type": "text", "text": request.instructions, "cache_control": {"type": "ephemeral"}}] if caching else request.instructions
         if request.tools:
             body["tools"] = [{"name": tool.name, "description": tool.description,
                               "input_schema": tool.parameters} for tool in request.tools]

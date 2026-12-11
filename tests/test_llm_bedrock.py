@@ -377,6 +377,10 @@ def test_converse_checkpoints_the_instructions_but_not_a_request_without_tools()
     assert body["system"] == [{"text": "trusted instructions"}, {"cachePoint": {"type": "default"}}]
     assert body["messages"] == [{"role": "user", "content": [{"text": "Check café"}]}]
     assert "system" not in bedrock.encode_converse(connection(), request())
+    tool = Tool(name="read_source", parameters={"type": "object"})
+    plain = {**connection(), "options": {**connection().get("options", {}), "prompt_caching": False}}
+    body = bedrock.encode_converse(plain, request(instructions="trusted instructions", tools=[tool]))
+    assert body["system"] == [{"text": "trusted instructions"}] and "cachePoint" not in json.dumps(body)
 
 
 @pytest.mark.parametrize("allowance", [0, 5000, 5000000])
