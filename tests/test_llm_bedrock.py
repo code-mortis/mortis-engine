@@ -372,6 +372,13 @@ def test_custom_auth_header_cannot_change_routing_or_inject_headers(header):
     assert not failure.value.consumption_unknown
 
 
+def test_converse_checkpoints_the_instructions_but_not_a_request_without_tools():
+    body = bedrock.encode_converse(connection(), request(instructions="trusted instructions"))
+    assert body["system"] == [{"text": "trusted instructions"}, {"cachePoint": {"type": "default"}}]
+    assert body["messages"] == [{"role": "user", "content": [{"text": "Check café"}]}]
+    assert "system" not in bedrock.encode_converse(connection(), request())
+
+
 @pytest.mark.parametrize("allowance", [0, 5000, 5000000])
 def test_converse_uses_only_the_requested_allowance_and_preserves_thinking(allowance):
     from mortis_engine.schemas import Message
@@ -382,6 +389,8 @@ def test_converse_uses_only_the_requested_allowance_and_preserves_thinking(allow
     def handler(wire):
         body = json.loads(wire.content)
         calls.append(body)
+        checkpoint = {"cachePoint": {"type": "default"}}
+        assert body["messages"][-1]["content"][-1] == checkpoint and "cache_control" not in wire.content.decode()
         assert body.get("inferenceConfig", {}).get("maxTokens", 0) == allowance
         assert "max_tokens" not in body.get("additionalModelRequestFields", {})
         if len(calls) == 1:
@@ -394,7 +403,8 @@ def test_converse_uses_only_the_requested_allowance_and_preserves_thinking(allow
                         {"toolUse": {"toolUseId": "read-1", "name": "read_source", "input": {}}}]}}})
         assert body["messages"][1]["content"][0]["reasoningContent"]["reasoningText"]["signature"] == "opaque"
         assert body["messages"][1]["content"][1]["reasoningContent"]["redactedContent"] == "ZW5jcnlwdGVk"
-        assert body["messages"][2]["content"] == [{"toolResult": {"toolUseId": "read-1", "content": [{"text": "source"}]}}]
+        assert body["messages"][2]["content"] == [{"toolResult": {"toolUseId": "read-1", "content": [{"text": "source"}]}}, checkpoint]
+        assert body["messages"][0]["content"] == [{"text": "Check café"}]
         return httpx.Response(200, json=response())
     first = execute(handler, query=task, timeout=None)
     assert first.usage.total_tokens == 117 + output_tokens

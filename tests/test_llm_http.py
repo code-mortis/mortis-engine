@@ -219,6 +219,24 @@ def test_unknown_usage_is_conservative_and_cache_tokens_are_accounted():
     assert llm_http.decode_response("openai", payload, request()).usage.total_tokens is None
 
 
+def test_anthropic_caches_the_shared_prefix_and_only_the_tool_loop_tail():
+    marker = {"type": "ephemeral"}
+    plain = llm_http.encode_request("anthropic", connection("anthropic"), request(instructions="trusted instructions"))
+    assert plain["system"] == [{"type": "text", "text": "trusted instructions", "cache_control": marker}]
+    # Without tools the message is unique to the request, so a breakpoint there would only pay the write premium.
+    assert "cache_control" not in json.dumps(plain["messages"])
+    assert "system" not in llm_http.encode_request("anthropic", connection("anthropic"), request())
+    tool = Tool(name="read_evidence", description="Read bounded evidence", parameters=SCHEMA)
+    task = request(tools=[tool])
+    call = ToolCall(id="call-1", name=tool.name, arguments={"ok": True})
+    followup = task.model_copy(update={"messages": [*task.messages, Message(role="assistant", tool_calls=[call]),
+        Message(role="tool", tool_call_id=call.id, content="bounded")]})
+    for query in (task, followup):
+        messages = llm_http.encode_request("anthropic", connection("anthropic"), query)["messages"]
+        assert messages[-1]["content"][-1]["cache_control"] == marker
+        assert json.dumps(messages).count("cache_control") == 1
+
+
 @pytest.mark.parametrize("key", ["model", "messages.0.content", "tools.0.function.parameters",
     "max_tokens", "max_completion_tokens", "max_output_tokens", "response_format.json_schema",
     "instructions", "system", "output_config.format", "stream", "api_key", "background"])
@@ -240,6 +258,7 @@ def test_dotted_options_do_not_mutate_connection():
 def test_chat_budget_alias_is_deterministic(base_url, key):
     body = llm_http.encode_request("openai", {**connection(), "base_url": base_url}, request())
     assert body[key] == 256
+    assert ("prompt_cache_key" in body) is (base_url == "https://api.openai.com/v1")
     assert len({"max_tokens", "max_completion_tokens"} & set(body)) == 1
     other = "max_completion_tokens" if key == "max_tokens" else "max_tokens"
     body = llm_http.encode_request("openai", {**connection(extra_body={other: 256}), "base_url": base_url}, request())
@@ -755,8 +774,10 @@ def test_grammar_rejection_resends_once_without_constraint_and_remembers_schema(
     first, retried, remembered = observed
     assert first["output_config"] == {"format": {"type": "json_schema", "schema": SCHEMA}, "effort": "low"}
     assert retried["output_config"] == {"effort": "low"}
-    assert retried["system"].startswith("trusted instructions\n\nReply with only one JSON object")
-    assert json.dumps(SCHEMA, separators=(",", ":")) in retried["system"]
+    (system,) = retried["system"]
+    assert system["text"].startswith("trusted instructions\n\nReply with only one JSON object")
+    assert json.dumps(SCHEMA, separators=(",", ":")) in system["text"]
+    assert system["cache_control"] == {"type": "ephemeral"}
     assert remembered == retried
 
 
