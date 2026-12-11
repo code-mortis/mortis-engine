@@ -206,17 +206,18 @@ class Snapshot:
                 continue
             metadata, path = entry.split("\t", 1)
             mode, kind, blob, size = metadata.split()
+            try:
+                relative_path(path)
+            except ValueError:
+                # One unusable path leaves the scan partial; it does not end it. Escape it: it is untrusted output.
+                self.problems.append({"path": path.encode("unicode_escape").decode("ascii"),
+                                      "reason": "Repository path cannot be used as security evidence"})
+                continue
             if any(part in EXCLUDED for part in PurePosixPath(path).parts):
                 self.excluded.append({"path": path, "reason": "Generated, dependency or cache directory"})
                 continue
             if mode not in {"100644", "100755"} or kind != "blob":
                 self.excluded.append({"path": path, "reason": "Symlink or submodule is not followed"})
-                continue
-            try:
-                relative_path(path)
-            except ValueError:
-                # One unusable path leaves the scan partial; it does not end it.
-                self.problems.append({"path": path, "reason": "Repository path cannot be used as security evidence"})
                 continue
             if int(size) > 4_000_000:
                 self.problems.append({"path": path, "reason": "File exceeds the 4 MB evidence limit"})

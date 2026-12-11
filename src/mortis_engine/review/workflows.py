@@ -168,7 +168,7 @@ def _verification_context(repo, env, original, original_sha, head_sha, options, 
     return context, instructions
 
 
-def _restore_verification_policy(repo, env, report, head_sha, options, session):
+def _restore_verification_policy(repo, env, report, head_sha, options, session, stopped=lambda: False):
     if not options.get("_unmarked_verification_policy"):
         return {}
     found_saved = False
@@ -185,7 +185,8 @@ def _restore_verification_policy(repo, env, report, head_sha, options, session):
         for selected_policy in (default, None if default == planning.EVIDENCE_POLICY else planning.EVIDENCE_POLICY):
             selected = {**options, "_evidence_policy": selected_policy}
             try:
-                context, instructions = _verification_context(repo, env, original, original_sha, head_sha, selected)
+                context, instructions = _verification_context(repo, env, original, original_sha, head_sha, selected,
+                                                                stopped)
                 supplied, schema, _ = evidence.prepare(review_context.sanitize(context, session.credentials),
                                                         verification.output_schema())
                 request = session.request("verification", key,
@@ -234,7 +235,8 @@ async def verify(repo, env, original_report, current_sha, options, session, *, s
     options = dict(options)
     rows, prepared, policy_error = {}, {}, None
     try:
-        prepared = _restore_verification_policy(repo, env, original_report, current_sha, options, session)
+        prepared = _restore_verification_policy(repo, env, original_report, current_sha, options, session,
+                                                stopped)
     except ValueError as exc:
         policy_error = exc
     pending = list(enumerate(original_report.get("findings", [])))
@@ -255,7 +257,8 @@ async def verify(repo, env, original_report, current_sha, options, session, *, s
                 if (options.get("_unmarked_verification_policy")
                         and ("verification", key) in getattr(session, "records", {})):
                     selected_prepared = _restore_verification_policy(repo, env,
-                        {"head_sha": original_report["head_sha"], "findings": [snapshot]}, current_sha, selected, session).get(identity)
+                        {"head_sha": original_report["head_sha"], "findings": [snapshot]}, current_sha, selected, session,
+                        stopped).get(identity)
             result = await _verify_one(repo, env, snapshot, original_sha, current_sha, selected, session,
                                        prepared=selected_prepared, stopped=stopped)
             row.update(status="completed", verdict=result["verdict"], result=result)
@@ -309,7 +312,7 @@ async def generate_summary(repo, env, report, options, session, *, stopped=lambd
         return local_summary()
     try:
         context = summary.build_context(repo, env, run, stopped, affected=affected,
-                                        reserve=len(json.dumps(previous).encode()) if previous else 0)
+                                        reserve=len(json.dumps({"previous_summary": previous}, indent=2).encode()) if previous else 0)
     except summary.SummaryUnavailable:
         if caller_only:
             return local_summary()
@@ -372,7 +375,8 @@ async def generate_background(repo, env, sha, options, session, *, repository="l
     own `instructions`, `schema` and `validate`. `evidence` replaces the sample collected at `sha`.
     """
     data = {"repository": repository, "branch": branch, "sha": sha,
-            **(evidence if evidence is not None else
+            # A copy: the truncation below must not change the evidence of the host.
+            **(copy.deepcopy(evidence) if evidence is not None else
                background.collect(repo, env, sha, stopped, exclusions=options.get("exclusions", "")))}
     while len(json.dumps(data, ensure_ascii=False).encode()) > background.CONTEXT_BYTES and data["paths"]:
         data["paths"].pop()

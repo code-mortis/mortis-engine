@@ -148,23 +148,19 @@ def trivy(item, timeout=300, stopped=lambda: False, *, binary=None, version=VERS
     env = {"PATH": os.pathsep.join(part for part in os.environ.get("PATH", os.defpath).split(os.pathsep)
                                   if Path(part).is_absolute()), "LC_ALL": "C", **(env or {}), "HOME": str(item.root),
            "TRIVY_DISABLE_TELEMETRY": "true", "TRIVY_SKIP_VERSION_CHECK": "true"}
-    deadline = time.monotonic() + timeout if timeout is not None else None
 
-    def remaining(limit=None):
-        """Seconds left for one command; `None` when the scan has no time limit and the command has no cap."""
-        if deadline is None:
-            return limit
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError("Trivy reached its time limit.")
-        return left if limit is None else min(left, limit)
+    def budget(limit=None):
+        """Seconds for one command: the preparation commands are capped, the main scan gets all of `timeout`."""
+        if timeout is None or limit is None:
+            return limit if timeout is None else timeout
+        return min(timeout, limit)
 
     def bounded(duration):
         # Trivy stops itself after five minutes unless it is told the limit of this scan.
         nanoseconds = (1 << 63) - 1 if duration is None else max(1, int(duration * 1_000_000_000))
         return [*args, "--timeout", f"{nanoseconds}ns"]
 
-    code, reported, _ = run([binary, "--version"], item.root, env, remaining(10), stopped)
+    code, reported, _ = run([binary, "--version"], item.root, env, budget(10), stopped)
     if code or not re.search(rf"\b{re.escape(version)}\b", reported):
         raise ValueError(f"Security scanning requires Trivy {version}.")
     overrides = []
@@ -182,7 +178,7 @@ def trivy(item, timeout=300, stopped=lambda: False, *, binary=None, version=VERS
     secrets.write_text("skip-patterns: []\n")
     args = [binary, "fs", "--cache-dir", str(cache), "--config", str(trusted), "--disable-telemetry",
             "--skip-version-check", "--ignorefile", str(ignores), "--secret-config", str(secrets)]
-    duration = remaining(300)
+    duration = budget(300)
     update, _, _ = run([*bounded(duration), "--download-db-only"], item.root, env, duration, stopped)
     metadata = {}
     try:
@@ -193,11 +189,11 @@ def trivy(item, timeout=300, stopped=lambda: False, *, binary=None, version=VERS
         fresh = False
     empty = item.root / "check-update"
     empty.mkdir()
-    duration = remaining(300)
+    duration = budget(300)
     run([*bounded(duration), "--scanners", "misconfig", "--skip-db-update", "--offline-scan", str(empty)],
         item.root, env, duration, stopped)
     scanners = "vuln,misconfig,secret" if fresh else "misconfig,secret"
-    duration = remaining()
+    duration = budget()
     code, output, errors = run([*offline_prefix(), *bounded(duration), "--scanners", scanners, "--format", "json",
         "--offline-scan", "--skip-check-update", "--skip-db-update", "--skip-java-db-update", "--list-all-pkgs",
         "--include-dev-deps", "--include-non-failures", "--parallel", "2", str(item.files)],

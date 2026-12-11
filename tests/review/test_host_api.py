@@ -125,3 +125,22 @@ def test_a_host_supplies_rules_instructions_and_one_file_per_batch(repo):
     assert [[unit.path for unit in batch] for batch in hosted.batches] == [["a.py"], ["b.py"]]
     assert [unit.rule for unit in hosted.units] == ["Host rule for a.py", "Host rule for b.py"]
     assert hosted.rules_digest == "host-digest"
+
+
+def test_background_truncation_leaves_the_host_evidence_unchanged(repo):
+    from mortis_engine.review import background
+
+    # Saved background runs replay this exact text; a change makes their request digest differ.
+    assert background.INSTRUCTIONS.endswith("Return only the requested background result.")
+    sha = commit(repo, {"README.md": "Library\n"})
+    evidence = {"paths": [f"dir/{number:05}.py" for number in range(6000)], "tree_truncated": False,
+                "sources": {"README.md": {"text": "x"}}}
+    original = json.loads(json.dumps(evidence))
+    session = HostSession([{"background": "One."}, {"background": "Two."}])
+    with source.local_repository(repo) as (isolated, env):
+        for _ in range(2):
+            asyncio.run(workflows.generate_background(isolated, env, sha, RepoSettings().model_dump(), session,
+                                                      evidence=evidence))
+    assert evidence == original
+    sent = [json.loads(request.messages[0].content) for _, _, request in session.sent]
+    assert sent[0] == sent[1] and sent[0]["tree_truncated"] is True

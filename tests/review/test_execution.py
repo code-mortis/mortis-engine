@@ -749,3 +749,33 @@ def test_invalid_result_of_a_shared_batch_is_narrowed_to_single_units(monkeypatc
         assert "did not pass validation" in request.instructions and not request.tools
         assert request.max_output_tokens == calls[0].max_output_tokens
         assert all("previous_result_draft" not in message.content for message in request.messages)
+
+
+def test_a_host_authorizes_each_source_read_and_saves_each_unit_outcome(monkeypatch):
+    from mortis_engine.review import execution
+    from mortis_engine.schemas import ToolCall
+
+    calls, authorized, outcomes = [], [], []
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(request)
+        if len(calls) == 1:
+            return Response(tool_calls=[ToolCall(id="read", name="read_source", arguments={
+                "path": "app0.py", "start_line": 1, "end_line": 1})], usage=Usage(total_tokens=10))
+        if len(calls) == 2:
+            return final(request)
+        raise InferenceError("auth", "Rejected", consumption_unknown=False)
+
+    def read_sources(*args, authorize, **kwargs):
+        authorize()
+        return {"kind": "expansion", "selections": []}, []
+
+    monkeypatch.setattr(gateway, "send", send)
+    monkeypatch.setattr(engine, "read_sources", read_sources)
+    value = plan(2)
+    prepared = engine.prepare_batches(value, CONNECTION, OPTIONS, {})
+    state, _, _ = execution.execute(None, {}, value, prepared, {}, authorize=lambda: authorized.append(True),
+                                    on_outcome=lambda key, outcome, discovery: outcomes.append(
+                                        (key, outcome["status"], discovery)))
+    assert state == "partial" and authorized == [True]
+    assert outcomes == [("unit-0", "completed", 1), ("unit-1", "failed", 1)]

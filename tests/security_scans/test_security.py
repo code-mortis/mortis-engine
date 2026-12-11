@@ -1153,3 +1153,55 @@ def test_a_host_supplies_its_identity_key_and_trivy_installation(repository, mon
     # No time limit: the process waits for `stopped`, and Trivy is told not to stop itself after five minutes.
     assert timeout is None and final[final.index("--timeout") + 1] == f"{(1 << 63) - 1}ns"
     assert calls[0][2] == 10 and calls[1][2] == 300
+
+
+def test_a_second_confirmed_copy_of_a_host_finding_builds_on_the_first(repository):
+    class Confirming(EmptySession):
+        async def ask(self, stage, key, **kwargs):
+            context = kwargs["context"]
+            path = context.get("assigned_path") or context["proposal"]["path"]
+            reference = next(ref for ref, row in context["citation_sources"].items() if row["path"] == path)
+            evidence = [{"source_id": reference, "start_line": 1, "end_line": 2}]
+            if stage == "security_analysis":
+                proposals = [] if path != "a.py" else [{"title": "Open guard", "category": "authorization",
+                    "severity": "high", "path": path, "explanation": f"Copy {number}", "trigger": "Any caller",
+                    "impact": "Access", "remediation": "Check", "verification": "Check", "evidence": evidence}
+                    for number in (1, 2)]
+                return kwargs["validate"]({"findings": proposals, "required_paths": []})
+            return kwargs["validate"]({"verdict": "confirmed", "finding_id": None, "explanation": "Confirmed",
+                                       "required_paths": [], "evidence": evidence})
+
+    first = asyncio.run(service.scan(repository, session=Confirming(), scanner=scan_result))
+    assert [row["version"] for row in first["findings"]] == [2]
+    # A host keeps its own id; both copies in the next scan match it by fingerprint.
+    previous = {"schema_version": "mortis.security/v1", "findings": [{**first["findings"][0], "id": "host-1"}]}
+    second = asyncio.run(service.scan(repository, session=Confirming(), scanner=scan_result, previous=previous))
+    assert [(row["id"], row["version"]) for row in second["findings"]] == [("host-1", 4)]
+
+
+def test_only_the_trivy_preparation_commands_are_capped(repository, monkeypatch):
+    calls = []
+    monkeypatch.setattr(scanner, "offline_prefix", lambda: [])
+
+    def run(args, root, env, timeout, stopped):
+        calls.append(timeout)
+        return (0, "Version: 9.9.9", "") if args[-1] == "--version" else (0, '{"SchemaVersion":2,"Results":[]}', "")
+
+    with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
+        item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
+                               git=repo, key=b"a" * 32)
+        item.populate()
+        scanner.trivy(item, 900, binary="/opt/host/trivy", version="9.9.9", run=run)
+    # A slow database download does not take time from the main scan.
+    assert calls == [10, 300, 300, 900]
+
+
+def test_an_unusable_repository_path_is_escaped_in_the_report(repository):
+    commit(repository, {"node_modules/\x1b[2Jevil.js": "x\n", "ok\x07.py": "y = 1\n"})
+    with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
+        item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
+                               git=repo, key=b"a" * 32)
+        item.populate()
+    rows = item.excluded + item.problems
+    assert all(ord(char) >= 32 for row in rows for char in row["path"])
+    assert {row["path"] for row in item.problems} >= {"node_modules/\\x1b[2Jevil.js", "ok\\x07.py"}

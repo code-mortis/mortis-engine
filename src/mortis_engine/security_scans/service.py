@@ -616,7 +616,9 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                             "source_hash": item.inventory[proposal["path"]]["hash"],
                             "fingerprint": fingerprint, "assessment": assessed, "sources": ["mortis"]}
                 # A host keeps its own finding ids, so an earlier finding can also match by fingerprint.
+                # This scan's findings come first: they already merged the previous row.
                 old = (next((row for row in findings if row["id"] == identity), previous_ids.get(identity))
+                       or next((row for row in findings if row.get("fingerprint") == fingerprint), None)
                        or by_fingerprint.get(fingerprint))
                 finding = observe(evidence, old)
                 findings = [row for row in findings if row["id"] != finding["id"]]
