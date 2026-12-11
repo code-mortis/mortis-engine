@@ -19,8 +19,7 @@ def check_new_secret(value: str, name: str = "API keys") -> None:
     """Reject a new credential that redaction would also remove from ordinary text."""
     # Redaction replaces every occurrence of the value, so a short one would corrupt paths and source.
     if value and len(value.strip()) < MIN_SECRET_CHARS:
-        raise ValueError(f"{name} must have at least {MIN_SECRET_CHARS} characters. "
-                         "Use a longer placeholder for a local endpoint without authentication.")
+        raise ValueError(f"{name} must have at least {MIN_SECRET_CHARS} characters.")
 
 
 class EndpointLookupError(ValueError):
@@ -95,7 +94,8 @@ def clean_text(value: str, secrets: Iterable[str] = (), *, preserve_lines: bool 
         (match.span() for match in _PREFIXED_TOKEN.finditer(value)),
         (match.span() for match in _INSTALLATION_TOKEN.finditer(value)),
     ]
-    for secret in set(filter(None, secrets)):
+    # A credential saved with surrounding whitespace can appear without it.
+    for secret in {variant for stored in secrets if stored for variant in (stored, stored.strip()) if variant}:
         lines = secret.split("\n") if preserve_lines else [secret]
         spans.append(_literal_spans(value, lines, "\n"))
         if preserve_lines:

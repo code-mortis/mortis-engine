@@ -17,6 +17,10 @@ def test_clean_text_redacts_multiple_bearer_tokens_and_known_secrets():
     )
 
 
+def test_secret_with_surrounding_whitespace_is_redacted_without_it():
+    assert clean_text("error: abcdefgh-123 failed", ("  abcdefgh-123\n",)) == "error: [redacted] failed"
+
+
 def test_multi_line_secret_keeps_its_empty_line_unmarked():
     assert clean_text("pre first\n\nthird post", ("first\n\nthird",), preserve_lines=True) == (
         "pre [redacted]\n\n[redacted] post"

@@ -651,7 +651,8 @@ default) and `compares=True` for an incremental or unchanged-tree review. `morti
 same function. A host saves these options with
 the run and passes them back when the run resumes, so a new run adopts each new Engine policy
 with the upgrade and a saved run keeps its own. `mortis_engine.security.check_new_secret`
-applies the minimum length of a new API key or extra header value.
+applies the minimum length of a new API key or extra header value. It accepts an empty value, so
+reject a missing credential separately.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing and
 [SECURITY.md](SECURITY.md) to report a vulnerability privately. Release preparation,

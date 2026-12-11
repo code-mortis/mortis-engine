@@ -165,7 +165,7 @@ def connect(args):
     if not secrets["api_key"] and protocol != "anthropic-bedrock":
         raise ValueError("Provide --api-key-env or enter an API key. "
                          f"Local endpoints may use a placeholder of at least {MIN_SECRET_CHARS} characters.")
-    check_new_secret(secrets["api_key"])
+    check_new_secret(secrets["api_key"], "API keys, including placeholders for local endpoints,")
     for header, value in secrets["extra_headers"].items():
         check_new_secret(value, f"The value of extra header {header}")
     if previous and not reuse and not args.api_key_env and not args.ambient_auth and not interactive:
