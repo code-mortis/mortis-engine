@@ -590,12 +590,16 @@ def _plan_callers(repo, env, plan, options, changes, triggers, unavailable, bina
             continue
         old_path = selected.old_path if selected else None
         count_before = len(plan.units)
+        try:
+            rule = (instructions_for(path) if instructions_for else
+                    rule_for(path, plan.rules, legacy=options.get("_prompt_version") in LEGACY_PROMPT_VERSIONS))
+        except ValueError:
+            # As for a changed file, missing instructions leave only this path unreviewed.
+            record(path, _caller_ranges(sites, 1, len(lines)), error="instructions")
+            continue
         for start, end, paths in _caller_ranges(sites, 1, len(lines)):
             unit = ReviewUnit("pr-" + "0" * 64, path, old_path, "affected", plan.head_sha, start, end,
-                              "".join(lines[start - 1:end]), "",
-                              instructions_for(path) if instructions_for else
-                              rule_for(path, plan.rules, legacy=options.get("_prompt_version") in LEGACY_PROMPT_VERSIONS),
-                              "", caller_only=True)
+                              "".join(lines[start - 1:end]), "", rule, "", caller_only=True)
             if attach(unit, [(start, end, paths)]):
                 plan.units.append(unit)
         if selected is None and len(plan.units) > count_before:

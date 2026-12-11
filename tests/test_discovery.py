@@ -27,12 +27,14 @@ def test_discovery_only_uses_supported_protocols_and_headers(monkeypatch):
     with pytest.raises(ValueError, match="Bedrock"):
         discovery.list_models({"protocol": "anthropic-bedrock"}, {})
     monkeypatch.setattr(discovery, "safe_endpoint", lambda url: url)
-    with pytest.raises(ValueError, match="routing"):
+    with pytest.raises(discovery.DiscoveryError, match="routing") as raised:
         discovery.list_models({"protocol": "openai", "base_url": "https://provider.example"},
                               {"api_key": "test-key", "extra_headers": {"Host": "other.example"}})
+    assert raised.value.status == "unavailable"
 
 
-@pytest.mark.parametrize(("code", "status"), [(401, "disconnected"), (404, "unsupported"), (500, "unavailable")])
+@pytest.mark.parametrize(("code", "status"), [(401, "disconnected"), (403, "disconnected"), (404, "unsupported"),
+                                             (405, "unsupported"), (501, "unsupported"), (500, "unavailable")])
 def test_discovery_error_tells_a_host_why_the_catalog_is_missing(monkeypatch, code, status):
     monkeypatch.setattr(discovery, "PinnedHTTPTransport", lambda: httpx.MockTransport(lambda request: httpx.Response(code)))
     monkeypatch.setattr(discovery, "safe_endpoint", lambda url: url)
@@ -42,3 +44,14 @@ def test_discovery_error_tells_a_host_why_the_catalog_is_missing(monkeypatch, co
     with pytest.raises(discovery.DiscoveryError) as raised:
         discovery.list_models({"protocol": "openai", "base_url": "https://provider.example"}, {})
     assert raised.value.status == "disconnected"
+
+
+def test_an_unreachable_catalog_is_unavailable(monkeypatch):
+    def refuse(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    monkeypatch.setattr(discovery, "PinnedHTTPTransport", lambda: httpx.MockTransport(refuse))
+    monkeypatch.setattr(discovery, "safe_endpoint", lambda url: url)
+    with pytest.raises(discovery.DiscoveryError) as raised:
+        discovery.list_models({"protocol": "openai", "base_url": "https://provider.example"}, {"api_key": "test-key"})
+    assert raised.value.status == "unavailable"

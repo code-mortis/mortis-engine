@@ -66,6 +66,8 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                     options["_unmarked_verification_policy"] = True
                 options["_verification_language_policy"] = (saved.get("verification_language_policy") if saved
                                                             else verification.LANGUAGE_POLICY)
+                if options["_verification_language_policy"] not in {None, verification.LANGUAGE_POLICY}:
+                    raise ValueError("The saved verification language policy is unsupported.")
             settings.apply_overrides(options, overrides, scan=kind == "scan")
             if effort:
                 options["effort"] = effort

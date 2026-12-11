@@ -657,17 +657,25 @@ separately.
 
 A host can also run the workflows themselves on its own jobs and storage:
 
-- **Session.** Subclass `mortis_engine.workflow.Session` and override `send`, which dispatches one
+- **Session.** Subclass `mortis_engine.workflow.Session` and override
+  `send(stage, key, request, *, client, timeout_at, token_budget, stopped, accept)`, which dispatches one
   prepared request and returns `accept(response)`. The Engine keeps the request text, the schema, the
-  validation and the repair attempt.
+  validation and the repair attempt. The override replaces the retries, the token-budget reservation and
+  the saved attempts of the default `send`, so honor `timeout_at`, `token_budget` and `stopped`.
 - **Cancellation.** Pass `stopped` to `workflows.verify`, `postprocess`, `generate_summary`,
   `generate_background`, `scan` and `execution.execute`. Raise `mortis_engine.review.errors.Cancelled`
   from the callback or from the session. It is never recorded as a failed unit.
-- **Units.** `workflows.verify_finding` and `workflows.assess_candidate` run one finding or one
-  candidate. `scan(on_unit=...)` and `execute(on_outcome=...)` report each result when it arrives.
+- **Units.** `workflows.verify_finding(repo, env, finding, original_sha, head_sha, options, session)` and
+  `workflows.assess_candidate(repo, env, run, candidate, previous, session)` run one finding or one
+  candidate. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
+  result arrives. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
+  and verification; `event["stage"]` tells them apart. `execute(authorize=...)` runs on a worker thread
+  before each source read that the model requests.
 - **Host inputs.** `planning.plan_review(rules=..., instructions_for=..., batch_by_file=...)`,
   `generate_summary(previous=..., previous_paths=...)`,
-  `generate_background(instructions=..., schema=..., validate=..., evidence=...)`,
+  `generate_background(instructions=..., schema=..., validate=..., evidence=...)` (`evidence` has the
+  `paths` and `sources` of `background.collect`; a custom `schema` needs a `validate` that returns its
+  fields),
   `scan(advisory_lookup=..., history_for=...)`, `scanner.trivy(binary=..., version=..., cache_dir=...,
   env=..., run=...)` and `scanner.use_identity_key(key)`.
 

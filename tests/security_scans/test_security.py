@@ -1113,6 +1113,21 @@ def test_a_host_cancels_a_scan_and_saves_each_result_when_it_arrives(repository)
                       {"session": Stopping()}):
         with pytest.raises(Cancelled):
             asyncio.run(service.scan(repository, scanner=scan_result, **arguments))
+        # A scan cancelled before it starts sends no request.
+        assert "stopped" not in arguments or arguments["session"].calls == []
+
+    class StopsAtTheSecondFile(EmptySession):
+        async def ask(self, stage, key, **kwargs):
+            if self.calls:
+                cancel()
+            return await super().ask(stage, key, **kwargs)
+
+    saved = []
+    with pytest.raises(Cancelled):
+        asyncio.run(service.scan(repository, session=StopsAtTheSecondFile(), scanner=scan_result,
+                                 on_unit=saved.append, options={"concurrency": 1}))
+    # The unit that finished before the cancellation was already given to the host.
+    assert [event["unit"]["status"] for event in saved] == ["completed"]
     events, seen = [], []
 
     def history_for(proposal, history, item):
@@ -1152,7 +1167,32 @@ def test_a_host_supplies_its_identity_key_and_trivy_installation(repository, mon
     assert final[0] == "/opt/host/trivy" and str(cache) in final and environment["SSL_CERT_FILE"] == "/etc/ssl/host.pem"
     # No time limit: the process waits for `stopped`, and Trivy is told not to stop itself after five minutes.
     assert timeout is None and final[final.index("--timeout") + 1] == f"{(1 << 63) - 1}ns"
-    assert calls[0][2] == 10 and calls[1][2] == 300
+    assert [timeout for _, _, timeout in calls] == [10, 300, 300, None]
+    assert environment["PATH"] != "repository" and calls[0][0][0] == "/opt/host/trivy"
+
+
+def test_a_host_trivy_cannot_run_from_the_snapshot_or_a_relative_path(repository, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scanner, "offline_prefix", lambda: [])
+    calls = []
+
+    def run(args, root, env, timeout, stopped):
+        calls.append((args, env))
+        return (0, "Version: 9.9.9", "") if args[-1] == "--version" else (0, '{"SchemaVersion":2,"Results":[]}', "")
+
+    with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
+        item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
+                               git=repo, key=b"a" * 32)
+        item.populate()
+        with pytest.raises(ValueError, match="outside the repository"):
+            scanner.trivy(item, binary=str(item.files / "a.py"), version="9.9.9", run=run)
+        scanner.trivy(item, binary="bin/trivy", version="9.9.9", cache_dir="cache", run=run,
+                      env={"PATH": str(item.files), "SSL_CERT_FILE": "/etc/ssl/host.pem"})
+    args, environment = calls[0]
+    # Relative paths name the host's directory, not the snapshot where the children run.
+    assert args[0] == str(tmp_path / "bin/trivy") and (tmp_path / "cache").is_dir()
+    assert str(tmp_path / "cache") in calls[-1][0]
+    assert environment["PATH"] != str(item.files) and environment["SSL_CERT_FILE"] == "/etc/ssl/host.pem"
 
 
 def test_a_second_confirmed_copy_of_a_host_finding_builds_on_the_first(repository):
@@ -1177,6 +1217,12 @@ def test_a_second_confirmed_copy_of_a_host_finding_builds_on_the_first(repositor
     previous = {"schema_version": "mortis.security/v1", "findings": [{**first["findings"][0], "id": "host-1"}]}
     second = asyncio.run(service.scan(repository, session=Confirming(), scanner=scan_result, previous=previous))
     assert [(row["id"], row["version"]) for row in second["findings"]] == [("host-1", 4)]
+    # A scanner finding that a code observation confirmed keeps the code fingerprint in `ai_analysis`.
+    code = first["findings"][0]
+    nested = {**code, "id": "host-2", "kind": "infrastructure", "fingerprint": "scanner", "rule_id": "C-1", "ai_analysis": code}
+    third = asyncio.run(service.scan(repository, session=Confirming(), scanner=scan_result,
+                                     previous={"schema_version": "mortis.security/v1", "findings": [nested]}))
+    assert [row["id"] for row in third["findings"]] == ["host-2"]
 
 
 def test_only_the_trivy_preparation_commands_are_capped(repository, monkeypatch):
@@ -1185,8 +1231,11 @@ def test_only_the_trivy_preparation_commands_are_capped(repository, monkeypatch)
 
     def run(args, root, env, timeout, stopped):
         calls.append(timeout)
+        if "--timeout" in args:
+            told.append(args[args.index("--timeout") + 1])
         return (0, "Version: 9.9.9", "") if args[-1] == "--version" else (0, '{"SchemaVersion":2,"Results":[]}', "")
 
+    told = []
     with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
         item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
                                git=repo, key=b"a" * 32)
@@ -1194,14 +1243,14 @@ def test_only_the_trivy_preparation_commands_are_capped(repository, monkeypatch)
         scanner.trivy(item, 900, binary="/opt/host/trivy", version="9.9.9", run=run)
     # A slow database download does not take time from the main scan.
     assert calls == [10, 300, 300, 900]
+    # Trivy is told the same limits, so it does not stop itself after five minutes.
+    assert told == [f"{seconds * 1_000_000_000}ns" for seconds in (300, 300, 900)]
 
 
 def test_an_unusable_repository_path_is_escaped_in_the_report(repository):
-    commit(repository, {"node_modules/\x1b[2Jevil.js": "x\n", "ok\x07.py": "y = 1\n"})
-    with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
-        item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
-                               git=repo, key=b"a" * 32)
-        item.populate()
-    rows = item.excluded + item.problems
-    assert all(ord(char) >= 32 for row in rows for char in row["path"])
-    assert {row["path"] for row in item.problems} >= {"node_modules/\\x1b[2Jevil.js", "ok\\x07.py"}
+    commit(repository, {"node_modules/\x1b[2Jevil.js": "x\n", "ok\x07.py": "y = 1\n", "del\x7f.py": "z = 1\n"})
+    report = asyncio.run(service.scan(repository, session=EmptySession(), scanner=scan_result))
+    paths = [row["path"] for row in report["coverage"]["excluded"]]
+    paths += [problem["path"] for problem in report["problems"] if isinstance(problem, dict)]
+    assert all(path.isprintable() for path in paths)
+    assert {"node_modules/\\x1b[2Jevil.js", "ok\\x07.py", "del\\x7f.py"} <= set(paths)

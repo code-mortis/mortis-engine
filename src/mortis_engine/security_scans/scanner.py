@@ -134,20 +134,24 @@ def trivy(item, timeout=300, stopped=lambda: False, *, binary=None, version=VERS
             part for part in os.environ.get("PATH", os.defpath).split(os.pathsep) if Path(part).is_absolute()))
     if binary is None:
         raise ValueError(f"Security scanning requires Trivy {version}. Install Trivy and add it to PATH.")
+    # Children run in the snapshot, so a relative path must not resolve there.
+    binary = str(Path(binary).absolute())
     original = getattr(item, "repository", None)
-    if original is not None and Path(binary).resolve().is_relative_to(original):
+    if any(root is not None and Path(binary).resolve().is_relative_to(Path(root).resolve())
+           for root in (original, item.root)):
         raise ValueError("Trivy must be installed outside the repository being scanned.")
     if cache_dir is None:
         cache = state_directory() / "trivy"
         cache.mkdir(mode=0o700, exist_ok=True)
     else:
-        cache = Path(cache_dir)
+        cache = Path(cache_dir).absolute()
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     if cache.is_symlink() or not cache.is_dir() or cache.stat().st_mode & 0o077:
         raise ValueError("Trivy cache must be a private directory (chmod 700).")
-    env = {"PATH": os.pathsep.join(part for part in os.environ.get("PATH", os.defpath).split(os.pathsep)
-                                  if Path(part).is_absolute()), "LC_ALL": "C", **(env or {}), "HOME": str(item.root),
-           "TRIVY_DISABLE_TELEMETRY": "true", "TRIVY_SKIP_VERSION_CHECK": "true"}
+    # Host entries come before the absolute-only PATH, so they cannot replace it.
+    env = {"LC_ALL": "C", **(env or {}), "PATH": os.pathsep.join(
+               part for part in os.environ.get("PATH", os.defpath).split(os.pathsep) if Path(part).is_absolute()),
+           "HOME": str(item.root), "TRIVY_DISABLE_TELEMETRY": "true", "TRIVY_SKIP_VERSION_CHECK": "true"}
 
     def budget(limit=None):
         """Seconds for one command: the preparation commands are capped, the main scan gets all of `timeout`."""

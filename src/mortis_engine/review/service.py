@@ -27,6 +27,7 @@ from . import (
     snapshots,
     source,
     source_lines,
+    verification,
     workflows,
 )
 
@@ -126,6 +127,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                 options["_unmarked_verification_policy"] = True
             options["_verification_language_policy"] = (saved.get("verification_language_policy") if saved
                                                         else new["_verification_language_policy"])
+            if options["_verification_language_policy"] not in {None, verification.LANGUAGE_POLICY}:
+                raise ValueError("The saved verification language policy is unsupported.")
             options["_discovery_result_policy"] = saved.get("discovery_result_policy") if saved else new["_discovery_result_policy"]
             if options["_discovery_result_policy"] not in {None, engine.DISCOVERY_RESULT_POLICY}:
                 raise ValueError("The saved discovery result policy is unsupported.")

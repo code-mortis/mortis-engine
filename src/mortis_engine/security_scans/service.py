@@ -448,6 +448,9 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         item.secret_rules.extend(previous_rules)
         previous_ids = {old["id"]: old for old in previous_findings}
         by_fingerprint = {old.get("fingerprint"): old for old in previous_findings}
+        # A scanner finding that a code observation confirmed keeps the code fingerprint in `ai_analysis`.
+        by_code_fingerprint = {old["ai_analysis"].get("fingerprint"): old for old in previous_findings
+                               if isinstance(old.get("ai_analysis"), dict)}
         hints, scanner_rows, changed_paths = scan_inputs(item, result["findings"], session, scan_policy)
         if changed_paths:
             stages["trivy"]["status"] = "partial"
@@ -615,11 +618,11 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 evidence = {**proposal, "kind": "code", "source_sha": sha,
                             "source_hash": item.inventory[proposal["path"]]["hash"],
                             "fingerprint": fingerprint, "assessment": assessed, "sources": ["mortis"]}
+                old = next((row for row in findings if row["id"] == identity), previous_ids.get(identity))
                 # A host keeps its own finding ids, so an earlier finding can also match by fingerprint.
-                # This scan's findings come first: they already merged the previous row.
-                old = (next((row for row in findings if row["id"] == identity), previous_ids.get(identity))
-                       or next((row for row in findings if row.get("fingerprint") == fingerprint), None)
-                       or by_fingerprint.get(fingerprint))
+                if old is None and (match := by_fingerprint.get(fingerprint) or by_code_fingerprint.get(fingerprint)):
+                    # This scan's copy comes first: it already merged the previous row.
+                    old = next((row for row in findings if row["id"] == match["id"]), match)
                 finding = observe(evidence, old)
                 findings = [row for row in findings if row["id"] != finding["id"]]
                 findings.append(finding)

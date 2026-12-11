@@ -19,8 +19,11 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
             deadline=None, session=None, authorize=lambda: None, on_outcome=None):
     """Run the prepared batches and return the status, the report and the candidates.
 
-    A host passes its own `session`, calls `authorize` again before each source read, and saves each unit
-    result when it arrives through `on_outcome(unit_key, outcome, discovery_pass)`.
+    A host passes its own `session` and saves each unit result when it arrives through
+    `on_outcome(unit_key, outcome, discovery_pass)`. `authorize` runs on a worker thread, possibly for
+    several batches at once, before each source read that the model requests; `prepared` already holds
+    the sources of the first request. A `ValueError` from it fails that batch as `source_unavailable`;
+    raise `Cancelled` to stop the run.
     """
     async def run():
         outcomes = {}
@@ -114,6 +117,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     fail(batch, "saved_input_mismatch" if str(exc) == "The saved task has different immutable inputs."
                          else "required_context_limit")
                     return
+                completed = None
                 try:
                     if response.tool_calls:
                         if recovered or rounds >= limit:
@@ -129,10 +133,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                         feedback = None
                     else:
                         result = engine.validate_result(response.output, batch, sources, credentials, stopped)
-                        record(engine._completed_outcomes(result, batch))
-                        if recovered:
-                            report_progress()
-                        return
+                        completed = engine._completed_outcomes(result, batch)
                 except ReviewStopped:
                     raise
                 except ValueError as exc:
@@ -155,6 +156,12 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     rounds += 1
                     if not response.tool_calls:
                         repairs += 1
+                if completed is not None:
+                    # Outside the try: an error of the host's `on_outcome` is not an invalid result.
+                    record(completed)
+                    if recovered:
+                        report_progress()
+                    return
                 if response.usage.total_tokens is None:
                     fail(batch, "usage_unknown")
                     return

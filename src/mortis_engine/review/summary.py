@@ -22,7 +22,7 @@ INSTRUCTIONS = (
 )
 
 KEEP_INSTRUCTIONS = (
-    " previous_summary describes an earlier revision of this pull request. If it still accurately describes the "
+    " previous_summary describes an earlier revision of this change. If it still accurately describes the "
     "complete supplied change, set unchanged to true and repeat it. Set unchanged to false and write a new summary "
     "only when the change makes it inaccurate or incomplete."
 )
@@ -214,7 +214,7 @@ def build_context(repo, env, run, stopped, *, affected=None, reserve=0):
         details = {"triggers": [], "sites": [], "limits_reached": affected.get("limits_reached", [])}
         context["limited_context"] |= "sites" not in affected
         context["affected_callers"] = details
-        remaining = limit - len(json.dumps(context).encode()) - 4096
+        remaining = limit - len(json.dumps(context).encode()) - 4096 - reserve
         for trigger in affected["triggers"]:
             path = trigger["path"]
             row = {key: trigger[key] for key in ("path", "status", "new_path")}

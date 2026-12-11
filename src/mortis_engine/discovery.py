@@ -83,4 +83,9 @@ def list_models(connection, credentials):
                 params["after_id" if anthropic else "after"] = cursor
     except (httpx.HTTPError, json.JSONDecodeError, UnicodeError, RecursionError) as exc:
         raise DiscoveryError("Could not read the model catalog. Retry or enter the model ID.") from exc
+    except DiscoveryError:
+        raise
+    except ValueError as exc:
+        # An endpoint or header that the policy refuses: keep its message and give the host a status.
+        raise DiscoveryError(str(exc)) from exc
     raise DiscoveryError("Model discovery exceeded its page limit")

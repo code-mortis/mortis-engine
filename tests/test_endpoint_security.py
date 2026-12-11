@@ -299,13 +299,18 @@ def test_sync_callers_recheck_dns_before_sending(monkeypatch, operation, blocked
 
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
     monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", lambda *a, **kw: pytest.fail("Socket opened"))
-    with pytest.raises(security.EndpointLookupError if blocked == "endpoint_dns" else EndpointPolicyError) as error:
+    expected = security.EndpointLookupError if blocked == "endpoint_dns" else EndpointPolicyError
+    with pytest.raises(ValueError) as error:
         if operation == "discovery":
             discovery.list_models({"protocol": "openai", "base_url": "https://provider.example"},
                                   {"api_key": "fixture-key"})
         else:
             advisories.fetch("CVE-2026-12345")
-    assert isinstance(error.value, ValueError)
+    # Discovery gives a host its typed error and keeps the endpoint refusal as the cause.
+    blocked_by = error.value.__cause__ if operation == "discovery" else error.value
+    assert isinstance(blocked_by, expected)
+    if operation == "discovery":
+        assert isinstance(error.value, discovery.DiscoveryError) and error.value.status == "unavailable"
 
 
 @pytest.mark.parametrize("operation", ["discovery", "advisory", "transport"])

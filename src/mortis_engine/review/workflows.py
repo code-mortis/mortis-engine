@@ -10,8 +10,18 @@ from mortis_engine.security_scans.payload import check_saved_sources
 
 from . import assessment, assessment_policy, background, engine, evidence, planning, summary, verification
 from . import context as review_context
+from .errors import Cancelled
 
 ASSESSMENT_TASK_KEY_POLICY = "candidate/v1"
+
+
+def _cancelling(stopped):
+    """Raise `Cancelled` when `stopped` is true, so a stop is never recorded as a failed row or stage."""
+    def check():
+        if stopped():
+            raise Cancelled("The host stopped the work.")
+        return False
+    return check
 
 
 def saved_assessment_policy(saved, *, prefix="_"):
@@ -59,8 +69,8 @@ def _history(reports):
     return {"findings": list(findings.values()), "prior_candidates": candidates}
 
 
-async def _ask(session, stage, key, context, instructions, schema, validator, options):
-    context = review_context.sanitize(context, session.credentials)
+async def _ask(session, stage, key, context, instructions, schema, validator, options, stopped=lambda: False):
+    context = review_context.sanitize(context, session.credentials, stopped)
     supplied, selected_schema, history = evidence.prepare(context, schema)
     if stage == "assessment" and assessment.history_context_policy(options):
         # Only the request changes; the pinned context and the validator keep the full history.
@@ -88,6 +98,7 @@ def _related_paths(repo, env, context, options, base_sha, head_sha, stopped=lamb
 
 async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=None, pinned_context=None,
                   task_key=None, predecessors=None, rebuild_saved=False, stopped=lambda: False):
+    stopped = _cancelling(stopped)
     options = run.config["settings"]
     saved = None
     if pinned_context is None and candidate_id and getattr(session, "history", None):
@@ -109,7 +120,7 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
         context = assessment.build_context(repo, env, run, snapshot, previous, stopped)
         context["review_sensitivity"] = options.get("review_sensitivity")
         _related_paths(repo, env, context, options, run.base_sha, run.head_sha, stopped)
-        context = review_context.sanitize(context, session.credentials)
+        context = review_context.sanitize(context, session.credentials, stopped)
         if saved:
             if context != pinned_context:
                 raise ValueError("The saved candidate has different immutable assessment inputs.")
@@ -132,12 +143,12 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
     instructions = assessment_policy.instructions(options, context, snapshot, version=version)
     for round in range(3):
         result = await _ask(session, "assessment", f"{task_key}:{round}", context, instructions,
-                            assessment.output_schema(context), assessment.validate_response, options)
+                            assessment.output_schema(context), assessment.validate_response, options, stopped)
         if refute := assessment_policy.refutation(options, result, version=version):
             # Low noise keeps a confirmation only when an independent refutation attempt also confirms it.
             result = await _ask(session, "assessment", f"{task_key}:{round}:refute", context,
                                 instructions + refute, assessment.output_schema(context),
-                                assessment.validate_response, options)
+                                assessment.validate_response, options, stopped)
         requested = result.pop("required_paths", [])
         base_requested = result.pop("required_base_paths", [])
         if not requested and not base_requested:
@@ -205,12 +216,14 @@ def _restore_verification_policy(repo, env, report, head_sha, options, session, 
 
 async def _verify_one(repo, env, original, original_sha, head_sha, options, session, *, prepared=None,
                       stopped=lambda: False):
+    stopped = _cancelling(stopped)
     identity = original.get("id") or planning.fingerprint(original)
     context, instructions = prepared or _verification_context(repo, env, original, original_sha, head_sha, options,
                                                               stopped)
     for round in range(3):
         result = await _ask(session, "verification", f"{identity}:{head_sha}:{round}", context,
-                            instructions, verification.output_schema(), verification.validate_response, options)
+                            instructions, verification.output_schema(), verification.validate_response, options,
+                            stopped)
         requested = result.pop("required_sources", [])
         if not requested:
             # Resumed tasks can return a verdict saved by an earlier validator.
@@ -232,6 +245,7 @@ verify_finding = _verify_one
 
 async def verify(repo, env, original_report, current_sha, options, session, *, stopped=lambda: False):
     """Verify each retained finding without changing the original report or finding status."""
+    stopped = _cancelling(stopped)
     options = dict(options)
     rows, prepared, policy_error = {}, {}, None
     try:
@@ -300,6 +314,7 @@ async def generate_summary(repo, env, report, options, session, *, stopped=lambd
     language with the same diagram setting, and `previous_paths` the paths that revision covered. The
     model keeps it word for word when it still describes the complete change.
     """
+    stopped = _cancelling(stopped)
     run = _run(report, options, session)
     affected = report.get("affected_callers")
     caller_only = affected and not report.get("coverage", {}).get("selected")
@@ -310,9 +325,18 @@ async def generate_summary(repo, env, report, options, session, *, stopped=lambd
 
     if caller_only and not any(site.get("unit_key") for site in affected.get("sites", [])):
         return local_summary()
+    def build(reserve):
+        return summary.build_context(repo, env, run, stopped, affected=affected, reserve=reserve)
+
     try:
-        context = summary.build_context(repo, env, run, stopped, affected=affected,
-                                        reserve=len(json.dumps({"previous_summary": previous}, indent=2).encode()) if previous else 0)
+        try:
+            context = build(len(json.dumps({"previous_summary": previous}, indent=2).encode()) if previous else 0)
+        except summary.SummaryUnavailable:
+            if not previous:
+                raise
+            # The earlier summary does not fit beside this change; write a new one.
+            previous = None
+            context = build(0)
     except summary.SummaryUnavailable:
         if caller_only:
             return local_summary()
@@ -344,17 +368,15 @@ async def generate_summary(repo, env, report, options, session, *, stopped=lambd
         instructions += summary.KEEP_INSTRUCTIONS
         schema["properties"]["unchanged"] = {"type": "boolean", "title": "Unchanged",
                                              "description": "True when previous_summary still describes the complete change."}
-    context = review_context.sanitize(context, session.credentials)
+    context = review_context.sanitize(context, session.credentials, stopped)
 
     def validate(value):
-        value = dict(value) if isinstance(value, dict) else value
-        keep = isinstance(value, dict) and value.pop("unchanged", False) is True
-        validated = summary.validate_response(value, context)
-        if keep and previous:
+        if previous and isinstance(value, dict) and value.get("unchanged") is True:
             # Keep the earlier text exactly, so a published description does not churn.
-            context.pop("diagram_warning", None)
             return copy.deepcopy(previous)
-        return validated
+        if isinstance(value, dict):
+            value = {key: item for key, item in value.items() if key != "unchanged"}
+        return summary.validate_response(value, context)
 
     result = await session.ask(
         "summary", report["head_sha"], instructions=instructions, context=context, schema=schema,
@@ -372,12 +394,16 @@ async def generate_background(repo, env, sha, options, session, *, repository="l
     """Write the project background from a bounded sample of the repository.
 
     A host that asks for more fields in the same request (for example a short project summary) passes its
-    own `instructions`, `schema` and `validate`. `evidence` replaces the sample collected at `sha`.
+    own `instructions`, `schema` and `validate`. `evidence` replaces the sample collected at `sha`: a
+    mapping with the `paths` list and `sources` mapping that `background.collect` returns.
     """
+    stopped = _cancelling(stopped)
     data = {"repository": repository, "branch": branch, "sha": sha,
             # A copy: the truncation below must not change the evidence of the host.
             **(copy.deepcopy(evidence) if evidence is not None else
                background.collect(repo, env, sha, stopped, exclusions=options.get("exclusions", "")))}
+    # The arguments name the revision; evidence keys never replace them (update keeps the key order).
+    data.update(repository=repository, branch=branch, sha=sha)
     while len(json.dumps(data, ensure_ascii=False).encode()) > background.CONTEXT_BYTES and data["paths"]:
         data["paths"].pop()
         data["tree_truncated"] = True
@@ -387,7 +413,8 @@ async def generate_background(repo, env, sha, options, session, *, repository="l
         raise ValueError("Repository context exceeded the background generation limit.")
     return await session.ask(
         "background", sha, instructions=instructions,
-        context=review_context.sanitize(data, session.credentials), schema=schema or background.output_schema(),
+        context=review_context.sanitize(data, session.credentials, stopped),
+        schema=schema or background.output_schema(),
         validate=validate or (lambda value: {"background": background.validate_result(value)}),
         effort=options.get("effort", "medium"), token_budget=options.get("token_budget"),
         timeout=options.get("timeout_seconds"),
@@ -433,6 +460,7 @@ def _independent_batch(repo, env, run, pending, previous, concurrency, *, active
 async def postprocess(repo, env, report, options, session, *, history=(), progress=lambda value: None,
                       continuous=True, stopped=lambda: False):
     """Assess candidates, retain history, optionally verify fixes and summarize pinned changes."""
+    stopped = _cancelling(stopped)
     result = copy.deepcopy(report)
     result["settings"] = {key: value for key, value in options.items() if not key.startswith("_")}
     run, previous = _run(result, options, session), _history(history)
