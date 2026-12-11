@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Hosts that run their own jobs, such as the Code Mortis app, can now run the Engine workflows without a copy of them. `mortis` commands do not change, except where a line below says so.
-  - **Session.** A host subclasses `mortis_engine.workflow.Session` and overrides `send`, which dispatches one prepared request. `ask`, the repair attempt, the request text and the strict schema stay in the Engine.
+  - **Session.** A host subclasses `mortis_engine.workflow.Session` and overrides `send`, which dispatches one prepared request. `ask`, the repair attempt, the request text and the strict schema stay in the Engine. `ask` raises `workflow.StageResultError`, a `ValueError`, when the result fails validation again after the repair attempt.
   - **Cancellation.** `workflows.verify`, `postprocess`, `generate_summary`, `generate_background`, `security_scans.service.scan` and `execution.execute` take a `stopped` callback. A host raises `mortis_engine.review.errors.Cancelled` from the callback or from its session. `Cancelled` is not a `ValueError`: no workflow records it as a failed unit, and it always reaches the caller.
   - **One unit at a time.** `workflows.verify_finding` and `workflows.assess_candidate` verify one finding and assess one candidate, for a host that keeps its own rows and schedule.
   - **Summary.** `generate_summary(previous=..., previous_paths=...)` offers the summary of an earlier revision to the model, which keeps it word for word when it still describes the complete change.
