@@ -19,6 +19,9 @@ def test_clean_text_redacts_multiple_bearer_tokens_and_known_secrets():
 
 def test_secret_with_surrounding_whitespace_is_redacted_without_it():
     assert clean_text("error: abcdefgh-123 failed", ("  abcdefgh-123\n",)) == "error: [redacted] failed"
+    # A short trimmed form is ordinary text, so only the exact saved value is redacted.
+    assert clean_text("flag=true, ' true '", ("  true  ",)) == "flag=true, ' true '"
+    assert clean_text("x  true  y", ("  true  ",)) == "x[redacted]y"
 
 
 def test_multi_line_secret_keeps_its_empty_line_unmarked():
