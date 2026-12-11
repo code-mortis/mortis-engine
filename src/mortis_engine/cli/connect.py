@@ -146,6 +146,8 @@ def connect(args):
             entered = masked("Extra headers JSON (Enter to keep, {} to clear)")
             if entered.strip():
                 secrets["extra_headers"] = object_json(entered)
+                if any(not isinstance(value, str) for value in secrets["extra_headers"].values()):
+                    raise ValueError("Extra header values must be strings")
                 headers_env = {}
                 retain_headers = False
         else:
@@ -164,8 +166,8 @@ def connect(args):
         raise ValueError("Provide --api-key-env or enter an API key. "
                          f"Local endpoints may use a placeholder of at least {MIN_SECRET_CHARS} characters.")
     check_new_secret(secrets["api_key"])
-    for value in secrets["extra_headers"].values():
-        check_new_secret(value, "Extra header values")
+    for header, value in secrets["extra_headers"].items():
+        check_new_secret(value, f"The value of extra header {header}")
     if previous and not reuse and not args.api_key_env and not args.ambient_auth and not interactive:
         raise ValueError("The credential destination changed. Explicitly choose --api-key-env or --ambient-auth.")
     if api_key_env:

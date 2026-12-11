@@ -5,7 +5,7 @@ resumes or an assessment is retried. A new run then adopts each new Engine polic
 a saved run keeps the policies it started with. This module has no I/O.
 """
 
-from . import assessment, assessment_policy, engine, planning, policy, source_lines, workflows
+from . import assessment, assessment_policy, engine, planning, policy, settings, source_lines, workflows
 
 
 def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
@@ -14,6 +14,9 @@ def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
     `second_pass` is the configured value, or None for the Engine default. `compares` is true when the
     review reuses coverage from an earlier review (incremental or unchanged-tree).
     """
+    # Hosts call this directly, so reject values outside the repository settings.
+    settings.RepoSettings.model_validate({"review_sensitivity": review_sensitivity, "second_pass": second_pass},
+                                        strict=True)
     return {
         "_evidence_policy": planning.EVIDENCE_POLICY,
         "_test_target_policy": planning.TEST_TARGET_POLICY,

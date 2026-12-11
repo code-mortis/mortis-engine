@@ -21,12 +21,18 @@ def test_multi_line_secret_keeps_its_empty_line_unmarked():
     assert clean_text("pre first\n\nthird post", ("first\n\nthird",), preserve_lines=True) == (
         "pre [redacted]\n\n[redacted] post"
     )
+    # Serialized findings hold the secret with escaped newlines.
+    assert clean_text('pre "first\\n\\nthird" post', ("first\n\nthird",), preserve_lines=True) == (
+        'pre "[redacted]\\n\\n[redacted]" post'
+    )
 
 
-@pytest.mark.parametrize("value,accepted", [("", True), ("12345678", True), ("1234567", False), ("  1234567 ", False)])
+@pytest.mark.parametrize("value,accepted", [
+    ("", True), ("12345678", True), (" 12345678\t", True), ("1234567", False), ("  1234567 ", False),
+])
 def test_new_secret_needs_eight_characters_without_surrounding_spaces(value, accepted):
     if accepted:
-        check_new_secret(value)
+        check_new_secret(value, "Extra header values")
         return
     with pytest.raises(ValueError, match="Extra header values must have at least 8 characters") as error:
         check_new_secret(value, "Extra header values")

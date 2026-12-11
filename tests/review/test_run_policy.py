@@ -19,6 +19,14 @@ def test_new_run_returns_current_policies_that_pass_the_resume_checks():
     planning.affected_caller_policy(options)
     assert assessment_policy.check(options["_assessment_policy"]) == assessment_policy.ASSESSMENT_POLICY
     assert options["_prompt_version"] == engine.PROMPT_VERSION
+    # A marker downgraded to None would also pass the resume checks above.
+    assert all(value is not None for value in options.values())
+
+
+@pytest.mark.parametrize("arguments", [{"review_sensitivity": "low-noise"}, {"second_pass": "candidate"}])
+def test_new_run_rejects_values_outside_the_settings(arguments):
+    with pytest.raises(ValueError):
+        run_policy.new_run(**arguments)
 
 
 @pytest.mark.parametrize("arguments,scope,second_pass", [
@@ -28,6 +36,8 @@ def test_new_run_returns_current_policies_that_pass_the_resume_checks():
     ({"compares": True, "second_pass": "candidates"}, policy.REVIEW_SCOPE_POLICY, "candidates"),
     ({"second_pass": False}, policy.REVIEW_SCOPE_POLICY, False),
     ({"second_pass": True}, policy.REVIEW_SCOPE_POLICY, True),
+    ({"review_sensitivity": "low_noise", "compares": True}, None, False),
+    ({"review_sensitivity": "low_noise", "second_pass": True}, None, True),
 ])
 def test_new_run_resolves_the_scope_and_the_second_pass(arguments, scope, second_pass):
     options = run_policy.new_run(**arguments)

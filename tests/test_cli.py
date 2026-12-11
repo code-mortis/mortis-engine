@@ -177,8 +177,25 @@ def test_short_extra_header_value_is_rejected_before_probe_or_save(setup, monkey
     calls, vault = setup
     monkeypatch.setenv("TEST_HEADER", "beta")
     assert cli.main(arguments("work", "--headers-env", '{"X-Mode":"TEST_HEADER"}')) == 1
-    assert not calls and not vault.values and not config.config_path().exists()
-    assert "Extra header values must have at least 8 characters" in capsys.readouterr().err
+    assert not calls
+    assert not vault.values
+    assert not config.config_path().exists()
+    err = capsys.readouterr().err
+    assert "The value of extra header X-Mode must have at least 8 characters" in err
+    assert "beta" not in err
+
+
+def test_non_string_extra_header_value_is_rejected(setup, monkeypatch, capsys):
+    calls, vault = setup
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    answers = iter(["local", "openai", "", "", "model", "n", "y", "keyring"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    secrets = iter(["synthetic-vault-key", '{"X-Limit": 100}'])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: next(secrets))
+    assert cli.main(["connect", "--advanced"]) == 1
+    assert not calls
+    assert not vault.values
+    assert "Extra header values must be strings" in capsys.readouterr().err
 
 
 def test_failed_test_preserves_existing_profile_and_credentials(setup, monkeypatch, capsys):
