@@ -12,7 +12,7 @@ from .findings import apply_decisions, scan_history, snapshot
 from .findings import list_findings as list_findings
 from .findings import triage as triage
 from .history import History
-from .review import planning, settings, source, source_lines, workflows
+from .review import planning, settings, source, source_lines, verification, workflows
 from .review.service import credentials_for_history, effective_connection, scope_ref
 from .security_scans import service as security
 from .security_scans.policy import SCAN_POLICY
@@ -64,6 +64,8 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                 options["_test_target_policy"] = None
                 if saved and "evidence_policy" not in saved:
                     options["_unmarked_verification_policy"] = True
+                options["_verification_language_policy"] = (saved.get("verification_language_policy") if saved
+                                                            else verification.LANGUAGE_POLICY)
             settings.apply_overrides(options, overrides, scan=kind == "scan")
             if effort:
                 options["effort"] = effort
@@ -92,7 +94,8 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                     **({"assessment_dispatch": ASSESSMENT_DISPATCH_POLICY, "scan_policy": scan_policy,
                         "scan_history_through": scan_cutoff} if kind == "scan" else
                        {"previous": [], "assessment_runs": history.previous_ids("assessment")}),
-                    **({"evidence_policy": options["_evidence_policy"], "source_line_policy": source_lines.POLICY}
+                    **({"evidence_policy": options["_evidence_policy"], "source_line_policy": source_lines.POLICY,
+                        "verification_language_policy": options["_verification_language_policy"]}
                        if kind == "verify" else {})})
             with history.claim(run_id):
                 if history.row(run_id)["report"] is not None:

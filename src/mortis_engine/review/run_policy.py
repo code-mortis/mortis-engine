@@ -5,7 +5,17 @@ resumes or an assessment is retried. A new run then adopts each new Engine polic
 a saved run keeps the policies it started with. This module has no I/O.
 """
 
-from . import assessment, assessment_policy, engine, planning, policy, settings, source_lines, workflows
+from . import (
+    assessment,
+    assessment_policy,
+    engine,
+    planning,
+    policy,
+    settings,
+    source_lines,
+    verification,
+    workflows,
+)
 
 
 def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
@@ -32,6 +42,7 @@ def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
         "_assessment_policy": assessment_policy.ASSESSMENT_POLICY,
         "_affected_caller_policy": planning.AFFECTED_CALLER_POLICY,
         "_assessment_attribution": assessment.ATTRIBUTION_VERSION,
+        "_verification_language_policy": verification.LANGUAGE_POLICY,
         # A comparison review needs the first pass only.
         "second_pass": (False if compares else "candidates") if second_pass is None else second_pass,
     }

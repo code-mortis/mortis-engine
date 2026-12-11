@@ -124,6 +124,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_assessment_task_key_policy"] = key_policy
             if saved and "evidence_policy" not in saved:
                 options["_unmarked_verification_policy"] = True
+            options["_verification_language_policy"] = (saved.get("verification_language_policy") if saved
+                                                        else new["_verification_language_policy"])
             options["_discovery_result_policy"] = saved.get("discovery_result_policy") if saved else new["_discovery_result_policy"]
             if options["_discovery_result_policy"] not in {None, engine.DISCOVERY_RESULT_POLICY}:
                 raise ValueError("The saved discovery result policy is unsupported.")
@@ -228,6 +230,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "prompt_version": options["_prompt_version"],
                     "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],
+                    "verification_language_policy": options["_verification_language_policy"],
                     **({"comparison": selection} if selection else {})})
             options["_triage_snapshot"] = decisions
             with source_lines.use(options["_source_line_policy"]), history.claim(run_id):

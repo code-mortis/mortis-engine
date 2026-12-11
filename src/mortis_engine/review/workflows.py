@@ -75,19 +75,19 @@ async def _ask(session, stage, key, context, instructions, schema, validator, op
     )
 
 
-def _related_paths(repo, env, context, options, base_sha, head_sha):
+def _related_paths(repo, env, context, options, base_sha, head_sha, stopped=lambda: False):
     path = context.get("current_path")
     graph = options.get("_graph", {}).get(path, {})
     if path and graph.get("commit_sha") == head_sha:
         hints = {item["path"] for item in graph.get("sources", []) if isinstance(item.get("path"), str)}
         permitted = verification.filter_context(repo, env, dict.fromkeys(hints, "# context\n"), options,
-                                                lambda: False, base_sha=base_sha, head_sha=head_sha)
+                                                stopped, base_sha=base_sha, head_sha=head_sha)
         if permitted:
             context["related_paths"] = sorted(permitted)[:20]
 
 
 async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=None, pinned_context=None,
-                  task_key=None, predecessors=None, rebuild_saved=False):
+                  task_key=None, predecessors=None, rebuild_saved=False, stopped=lambda: False):
     options = run.config["settings"]
     saved = None
     if pinned_context is None and candidate_id and getattr(session, "history", None):
@@ -106,9 +106,9 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
         key_policy = options.get("_assessment_task_key_policy", ASSESSMENT_TASK_KEY_POLICY)
         task_key = candidate_id if candidate_id and key_policy == ASSESSMENT_TASK_KEY_POLICY else planning.fingerprint(snapshot)
     if pinned_context is None or (saved and rebuild_saved):
-        context = assessment.build_context(repo, env, run, snapshot, previous, lambda: False)
+        context = assessment.build_context(repo, env, run, snapshot, previous, stopped)
         context["review_sensitivity"] = options.get("review_sensitivity")
-        _related_paths(repo, env, context, options, run.base_sha, run.head_sha)
+        _related_paths(repo, env, context, options, run.base_sha, run.head_sha, stopped)
         context = review_context.sanitize(context, session.credentials)
         if saved:
             if context != pinned_context:
@@ -148,21 +148,23 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
                     "explanation": "Assessment still needs evidence after three passes. " + result["explanation"]}
         try:
             if requested:
-                assessment.expand_context(repo, env, run, context, requested, lambda: False)
+                assessment.expand_context(repo, env, run, context, requested, stopped)
             if base_requested:
-                assessment.expand_base_context(repo, env, run, context, base_requested, lambda: False)
+                assessment.expand_base_context(repo, env, run, context, base_requested, stopped)
         except verification.ResultValidationError as exc:
             context["validation_feedback"] = exc.feedback
     raise AssertionError("Bounded assessment did not produce a result")
 
 
-def _verification_context(repo, env, original, original_sha, head_sha, options):
+def _verification_context(repo, env, original, original_sha, head_sha, options, stopped=lambda: False):
     context = verification.build_context(repo, env, original, original_sha, head_sha, options,
-                                         lambda: False, base_sha=options.get("base_sha", head_sha))
-    _related_paths(repo, env, context, options, options.get("base_sha", head_sha), head_sha)
+                                         stopped, base_sha=options.get("base_sha", head_sha))
+    _related_paths(repo, env, context, options, options.get("base_sha", head_sha), head_sha, stopped)
     instructions = verification.INSTRUCTIONS
     if not planning.supports_test_evidence(options):
         instructions = instructions.replace(verification.TEST_EVIDENCE_INSTRUCTIONS, "")
+    if options.get("_verification_language_policy") == verification.LANGUAGE_POLICY and options.get("language"):
+        instructions += "\nLanguage: " + options["language"]
     return context, instructions
 
 
@@ -200,9 +202,11 @@ def _restore_verification_policy(repo, env, report, head_sha, options, session):
     return {}
 
 
-async def _verify_one(repo, env, original, original_sha, head_sha, options, session, *, prepared=None):
+async def _verify_one(repo, env, original, original_sha, head_sha, options, session, *, prepared=None,
+                      stopped=lambda: False):
     identity = original.get("id") or planning.fingerprint(original)
-    context, instructions = prepared or _verification_context(repo, env, original, original_sha, head_sha, options)
+    context, instructions = prepared or _verification_context(repo, env, original, original_sha, head_sha, options,
+                                                              stopped)
     for round in range(3):
         result = await _ask(session, "verification", f"{identity}:{head_sha}:{round}", context,
                             instructions, verification.output_schema(), verification.validate_response, options)
@@ -214,13 +218,18 @@ async def _verify_one(repo, env, original, original_sha, head_sha, options, sess
             return {**result, "verdict": "uncertain",
                     "explanation": "Verification still needs evidence after three passes. " + result["explanation"]}
         try:
-            verification.expand_context(repo, env, context, requested, options, lambda: False)
+            verification.expand_context(repo, env, context, requested, options, stopped)
         except verification.ResultValidationError as exc:
             context["validation_feedback"] = exc.feedback
     raise AssertionError("Bounded verification did not produce a result")
 
 
-async def verify(repo, env, original_report, current_sha, options, session):
+# A host that keeps its own rows, fences and schedule calls one unit at a time.
+assess_candidate = _assess
+verify_finding = _verify_one
+
+
+async def verify(repo, env, original_report, current_sha, options, session, *, stopped=lambda: False):
     """Verify each retained finding without changing the original report or finding status."""
     options = dict(options)
     rows, prepared, policy_error = {}, {}, None
@@ -248,7 +257,7 @@ async def verify(repo, env, original_report, current_sha, options, session):
                     selected_prepared = _restore_verification_policy(repo, env,
                         {"head_sha": original_report["head_sha"], "findings": [snapshot]}, current_sha, selected, session).get(identity)
             result = await _verify_one(repo, env, snapshot, original_sha, current_sha, selected, session,
-                                       prepared=selected_prepared)
+                                       prepared=selected_prepared, stopped=stopped)
             row.update(status="completed", verdict=result["verdict"], result=result)
         except (ValueError, TimeoutError, InferenceError) as exc:
             row.update(status="failed", verdict="uncertain", result=None,
@@ -280,19 +289,27 @@ async def verify(repo, env, original_report, current_sha, options, session):
             "verifications": rows}
 
 
-async def generate_summary(repo, env, report, options, session):
+async def generate_summary(repo, env, report, options, session, *, stopped=lambda: False, previous=None,
+                           previous_paths=()):
+    """Summarize the reviewed change.
+
+    `previous` is the completed summary of an earlier revision of the same change, written in the same
+    language with the same diagram setting, and `previous_paths` the paths that revision covered. The
+    model keeps it word for word when it still describes the complete change.
+    """
     run = _run(report, options, session)
     affected = report.get("affected_callers")
     caller_only = affected and not report.get("coverage", {}).get("selected")
 
     def local_summary():
-        result = summary.caller_summary(repo, env, run, lambda: False, affected)
+        result = summary.caller_summary(repo, env, run, stopped, affected)
         return review_context.sanitize(result, session.credentials)
 
     if caller_only and not any(site.get("unit_key") for site in affected.get("sites", [])):
         return local_summary()
     try:
-        context = summary.build_context(repo, env, run, lambda: False, affected=affected)
+        context = summary.build_context(repo, env, run, stopped, affected=affected,
+                                        reserve=len(json.dumps(previous).encode()) if previous else 0)
     except summary.SummaryUnavailable:
         if caller_only:
             return local_summary()
@@ -300,6 +317,9 @@ async def generate_summary(repo, env, report, options, session):
     if caller_only and not context["paths"]:
         return local_summary()
     context["diagram_enabled"] = options.get("summary_diagram_enabled", False)
+    previous = summary.still_valid(previous, previous_paths, context)
+    if previous:
+        context["previous_summary"] = previous
     instructions = summary.INSTRUCTIONS
     if affected:
         instructions += (" Identify the removed or renamed dependency and the examined caller sites. "
@@ -317,10 +337,25 @@ async def generate_summary(repo, env, report, options, session):
     schema = summary.SummaryResult.model_json_schema()
     if not context["diagram_enabled"]:
         schema["properties"].pop("diagram", None)
+    if previous:
+        instructions += summary.KEEP_INSTRUCTIONS
+        schema["properties"]["unchanged"] = {"type": "boolean", "title": "Unchanged",
+                                             "description": "True when previous_summary still describes the complete change."}
     context = review_context.sanitize(context, session.credentials)
+
+    def validate(value):
+        value = dict(value) if isinstance(value, dict) else value
+        keep = isinstance(value, dict) and value.pop("unchanged", False) is True
+        validated = summary.validate_response(value, context)
+        if keep and previous:
+            # Keep the earlier text exactly, so a published description does not churn.
+            context.pop("diagram_warning", None)
+            return copy.deepcopy(previous)
+        return validated
+
     result = await session.ask(
         "summary", report["head_sha"], instructions=instructions, context=context, schema=schema,
-        validate=lambda value: summary.validate_response(value, context), effort=options.get("effort", "medium"),
+        validate=validate, effort=options.get("effort", "medium"),
         token_budget=options.get("summary_token_budget"), timeout=options.get("summary_timeout_seconds"),
         max_output_tokens=options.get("max_output_tokens"),
     )
@@ -328,9 +363,17 @@ async def generate_summary(repo, env, report, options, session):
             **({"warning": context["diagram_warning"]} if context.get("diagram_warning") else {})}
 
 
-async def generate_background(repo, env, sha, options, session, *, repository="local", branch="HEAD"):
+async def generate_background(repo, env, sha, options, session, *, repository="local", branch="HEAD",
+                              stopped=lambda: False, evidence=None, instructions=background.INSTRUCTIONS,
+                              schema=None, validate=None):
+    """Write the project background from a bounded sample of the repository.
+
+    A host that asks for more fields in the same request (for example a short project summary) passes its
+    own `instructions`, `schema` and `validate`. `evidence` replaces the sample collected at `sha`.
+    """
     data = {"repository": repository, "branch": branch, "sha": sha,
-            **background.collect(repo, env, sha, lambda: False, exclusions=options.get("exclusions", ""))}
+            **(evidence if evidence is not None else
+               background.collect(repo, env, sha, stopped, exclusions=options.get("exclusions", "")))}
     while len(json.dumps(data, ensure_ascii=False).encode()) > background.CONTEXT_BYTES and data["paths"]:
         data["paths"].pop()
         data["tree_truncated"] = True
@@ -339,9 +382,9 @@ async def generate_background(repo, env, sha, options, session, *, repository="l
     if not data["sources"]:
         raise ValueError("Repository context exceeded the background generation limit.")
     return await session.ask(
-        "background", sha, instructions=background.INSTRUCTIONS,
-        context=review_context.sanitize(data, session.credentials), schema=background.output_schema(),
-        validate=lambda value: {"background": background.validate_result(value)},
+        "background", sha, instructions=instructions,
+        context=review_context.sanitize(data, session.credentials), schema=schema or background.output_schema(),
+        validate=validate or (lambda value: {"background": background.validate_result(value)}),
         effort=options.get("effort", "medium"), token_budget=options.get("token_budget"),
         timeout=options.get("timeout_seconds"),
         max_output_tokens=options.get("max_output_tokens"),
@@ -349,7 +392,7 @@ async def generate_background(repo, env, sha, options, session, *, repository="l
 
 
 def _independent_batch(repo, env, run, pending, previous, concurrency, *, active=(), blocked=(), rank=None,
-                       renamed=None):
+                       renamed=None, stopped=lambda: False):
     groups = []
     active_indices = {row[0] for row in active}
 
@@ -361,7 +404,7 @@ def _independent_batch(repo, env, run, pending, previous, concurrency, *, active
         keys = {("path", snapshot["path"])}
         if snapshot.get("existing_code", "").strip():
             keys.add(("anchor", snapshot["existing_code"].strip()))
-        related, prior = assessment.related_history(repo, env, run.head_sha, snapshot, previous, lambda: False,
+        related, prior = assessment.related_history(repo, env, run.head_sha, snapshot, previous, stopped,
                                                     renamed)
         keys.update(("finding", item["id"]) for item in related)
         keys.update(("candidate", item["id"]) for item in prior)
@@ -384,7 +427,7 @@ def _independent_batch(repo, env, run, pending, previous, concurrency, *, active
 
 
 async def postprocess(repo, env, report, options, session, *, history=(), progress=lambda value: None,
-                      continuous=True):
+                      continuous=True, stopped=lambda: False):
     """Assess candidates, retain history, optionally verify fixes and summarize pinned changes."""
     result = copy.deepcopy(report)
     result["settings"] = {key: value for key, value in options.items() if not key.startswith("_")}
@@ -400,7 +443,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
             item["snapshot"] for item in previous["findings"]
             if item["status"] == "open" and item["sha"] != report["head_sha"]]}
         result["verification"] = await verify(repo, env, original, report["head_sha"],
-                                              {**options, "base_sha": report["base_sha"]}, session)
+                                              {**options, "base_sha": report["base_sha"]}, session, stopped=stopped)
         verified = {row["finding_id"]: row for row in result["verification"]["verifications"]}
         for item in previous["findings"]:
             if item["id"] in verified:
@@ -425,7 +468,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
                 else:
                     pinned["rebuild_saved"] = True
             assessment_result = await _assess(repo, env, run, snapshot, previous, session,
-                                              candidate_id=candidate_id, **pinned)
+                                              candidate_id=candidate_id, stopped=stopped, **pinned)
             if not continuous:
                 assessment_result = assessment.AssessmentResult.model_validate(assessment_result, strict=True).model_dump()
             row.update(status="completed", result=assessment_result)
@@ -448,7 +491,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
 
     def select(waiting, active, blocked, limit, rank):
         return _independent_batch(repo, env, run, waiting, previous, limit, active=active, blocked=blocked, rank=rank,
-                                  renamed=renamed)
+                                  renamed=renamed, stopped=stopped)
 
     def accept(row):
         snapshot, assessment_result = row["snapshot"], row.get("result")
@@ -503,7 +546,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
     if result.get("coverage", {}).get("selected") or result.get("affected_callers"):
         report_progress("summary")
         try:
-            result["summary"] = await generate_summary(repo, env, report, options, session)
+            result["summary"] = await generate_summary(repo, env, report, options, session, stopped=stopped)
         except (ValueError, TimeoutError, InferenceError) as exc:
             error = review_context.sanitize(str(exc), session.credentials)
             result["summary"] = {"status": "failed", "error": error}

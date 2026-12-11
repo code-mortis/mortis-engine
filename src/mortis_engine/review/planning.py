@@ -170,6 +170,15 @@ def load_rules(repo, env, base_sha, options, stopped):
     warnings, layers, inputs = [], [], []
     custom = _rule_layer(options.get("rules"))
     project = {}
+    # A host can keep a rule file in the repository; it is read at the trusted base like a rule reference.
+    trusted = options.get("_trusted_rule_path")
+    if trusted:
+        entry = _entry(repo, env, base_sha, trusted, stopped)
+        if entry:
+            if entry["size"] > 512 * 1024:
+                raise ValueError("Trusted-base review configuration exceeds 512 KiB.")
+            inputs.append({"path": trusted, **entry})
+            project = json.loads(source.read_source(repo, env, base_sha, trusted, stopped))
     resolved_bytes = len(json.dumps([custom, project], ensure_ascii=False).encode())
     for layer in (custom, _rule_layer(project)):
         for item in layer["rules"]:
@@ -178,7 +187,8 @@ def load_rules(repo, env, base_sha, options, stopped):
                 try:
                     source.repository_path(text)
                     # Dedicated trusted rules are allowed, but cannot read arbitrary secret/instruction paths.
-                    policy_path = text
+                    # References beside the trusted rule file are checked without its directory.
+                    policy_path = text.removeprefix(str(PurePosixPath(trusted).parent) + "/") if trusted else text
                     policy = file_policy.policy(options)
                     if (file_policy.excluded(policy_path, policy)
                             or any(file_policy.matches(text, pattern) for pattern in policy["exclusions"])
@@ -514,7 +524,7 @@ def _caller_ranges(hits, first, last):
 
 
 def _plan_callers(repo, env, plan, options, changes, triggers, unavailable, binary, stopped, *,
-                  used, max_unit_bytes, max_source_bytes):
+                  used, max_unit_bytes, max_source_bytes, instructions_for=None):
     def eligible(path):
         previous, _ = changes.get(path, (None, ""))
         return all(value not in unavailable and value not in binary and allowed_path(value, options, plan.rules)
@@ -583,6 +593,7 @@ def _plan_callers(repo, env, plan, options, changes, triggers, unavailable, bina
         for start, end, paths in _caller_ranges(sites, 1, len(lines)):
             unit = ReviewUnit("pr-" + "0" * 64, path, old_path, "affected", plan.head_sha, start, end,
                               "".join(lines[start - 1:end]), "",
+                              instructions_for(path) if instructions_for else
                               rule_for(path, plan.rules, legacy=options.get("_prompt_version") in LEGACY_PROMPT_VERSIONS),
                               "", caller_only=True)
             if attach(unit, [(start, end, paths)]):
@@ -595,7 +606,13 @@ def _plan_callers(repo, env, plan, options, changes, triggers, unavailable, bina
 def plan_review(repo, env, base_sha, head_sha, merge_base, options, stopped, *,
                 max_unit_bytes=49152, max_batch_bytes=98304, max_source_bytes=20_000_000, trusted_rules_sha=None,
                 full_tree_source_policy=FULL_TREE_SOURCE_POLICY, unavailable=None, unavailable_changes=None,
-                reused_paths=()):
+                reused_paths=(), rules=None, instructions_for=None, batch_by_file=False):
+    """Plan the review units and batches of a change.
+
+    A host with its own rule store passes the resolved `rules` (as `load_rules` returns them, with a
+    `digest` that also covers the host rules) and `instructions_for(path)`, which returns the instructions
+    of each unit. `batch_by_file` keeps the units of different files in different batches.
+    """
     for sha in (base_sha, head_sha, merge_base):
         if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
             raise ValueError("PR planning requires exact Git revisions.")
@@ -608,7 +625,7 @@ def plan_review(repo, env, base_sha, head_sha, merge_base, options, stopped, *,
     if full_tree_source_policy not in {None, FULL_TREE_SOURCE_POLICY}:
         raise ValueError("The saved full-tree source policy is unsupported.")
     source_only = options.get("review_mode") == "all" and full_tree_source_policy is not None
-    rules = load_rules(repo, env, trusted_rules_sha or base_sha, options, stopped)
+    rules = rules or load_rules(repo, env, trusted_rules_sha or base_sha, options, stopped)
     plan = ReviewPlan(base_sha, head_sha, merge_base, fingerprint({"file_policy": file_policy.policy(options), "rules": rules["digest"]}),
                       rules["digest"], rules, [], [])
     unavailable = unavailable or {}
@@ -671,7 +688,8 @@ def plan_review(repo, env, base_sha, head_sha, merge_base, options, stopped, *,
             if used + size > max_source_bytes:
                 raise ValueError("Required source and diff exceed the aggregate PR source admission limit.")
             units = split_units(selected.path, selected.old_path, selected.status, head_sha,
-                                text, patch, rule_for(selected.path, rules, full_tree=options.get('review_mode') == 'all',
+                                text, patch, instructions_for(selected.path) if instructions_for else
+                                rule_for(selected.path, rules, full_tree=options.get('review_mode') == 'all',
                                          legacy=options.get("_prompt_version") in LEGACY_PROMPT_VERSIONS),
                                 max_unit_bytes, source_only=source_only)
             size = sum(len((unit.source + unit.patch).encode()) for unit in units)
@@ -686,12 +704,13 @@ def plan_review(repo, env, base_sha, head_sha, merge_base, options, stopped, *,
                                 options, rules, unavailable=unavailable, binary=binary)
     if triggers:
         _plan_callers(repo, env, plan, options, changes, triggers, unavailable, binary, stopped,
-                      used=used, max_unit_bytes=max_unit_bytes, max_source_bytes=max_source_bytes)
+                      used=used, max_unit_bytes=max_unit_bytes, max_source_bytes=max_source_bytes,
+                      instructions_for=instructions_for)
     batch, size = [], 0
     for unit in plan.units:
         unit_size = (_unit_bytes(unit) + 2 if unit.source_only or unit.affected_triggers
                      else len((unit.source + unit.patch + unit.rule).encode()) + 512)
-        if batch and size + unit_size > max_batch_bytes:
+        if batch and (size + unit_size > max_batch_bytes or batch_by_file and batch[0].path != unit.path):
             plan.batches.append(batch)
             batch, size = [], 0
         batch.append(unit)
