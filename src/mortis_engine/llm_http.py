@@ -129,7 +129,11 @@ def _without_grammar(body, schema):
     instruction = ("Reply with only one JSON object that satisfies the JSON Schema below. The first character of your "
                    "reply must be { and the last must be }. Write no text, Markdown or code fence before or after it.\n"
                    + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
-    body["system"] = f"{body['system']}\n\n{instruction}" if body.get("system") else instruction
+    system = body.get("system")
+    if isinstance(system, list):
+        system[0]["text"] += f"\n\n{instruction}"
+    else:
+        body["system"] = f"{system}\n\n{instruction}" if system else instruction
     return body
 
 
@@ -215,6 +219,9 @@ def encode_request(protocol: str, connection: dict, request: Request) -> dict:
             # Compatible providers commonly ignore the newer OpenAI-only budget field.
             budget_key = "max_completion_tokens" if urlsplit(connection.get("base_url", "")).hostname == "api.openai.com" else "max_tokens"
         body.update(messages=messages)
+        if urlsplit(connection.get("base_url", "")).hostname == "api.openai.com":
+            # Compatible providers can reject the OpenAI-only cache routing field.
+            body["prompt_cache_key"] = digest(request.session_id)
         if request.max_output_tokens:
             body[budget_key] = request.max_output_tokens
         if request.tools:
@@ -281,11 +288,17 @@ def encode_request(protocol: str, connection: dict, request: Request) -> dict:
                 messages[-1]["content"].extend(blocks)
             else:
                 messages.append({"role": role, "content": blocks})
+        # An endpoint or model that rejects cache breakpoints keeps the plain request form.
+        caching = connection.get("options", {}).get("prompt_caching", True)
+        if caching and request.tools and messages and messages[-1]["role"] == "user" and messages[-1]["content"]:
+            # A tool loop resends its history each round; cache it up to the newest block.
+            messages[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
         body.update(messages=messages)
         if request.max_output_tokens:
             body["max_tokens"] = request.max_output_tokens
         if request.instructions:
-            body["system"] = request.instructions
+            # Tools render before system, so this one breakpoint caches both for every request that shares them.
+            body["system"] = [{"type": "text", "text": request.instructions, "cache_control": {"type": "ephemeral"}}] if caching else request.instructions
         if request.tools:
             body["tools"] = [{"name": tool.name, "description": tool.description,
                               "input_schema": tool.parameters} for tool in request.tools]
