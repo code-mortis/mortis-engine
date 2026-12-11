@@ -37,6 +37,9 @@ Mortis validates `extra_body` to protect engine-managed inputs, output and
 authentication. Use supported properties, such as `{"reasoning":{"effort":"medium"}}`
 with matching run effort. Replacing the whole `reasoning`, `text` or
 `output_config` value or the engine's structured output format is rejected.
+Anthropic and Bedrock requests ask the provider to cache the instructions and the
+tool history. If an endpoint or model rejects these cache fields, the user can set
+the `prompt_caching` option to `false`.
 Bedrock bearer `auth_header` cannot be `X-Amz-Date` or `X-Amz-Security-Token`.
 
 Public endpoints require HTTPS unless the hostname is explicitly trusted through
@@ -75,10 +78,10 @@ A resumed review keeps the test selection it started with. Tests are never execu
 
 `[review].review_sensitivity` is `low_noise`, `balanced` (default) or `broad`.
 With `low_noise`, each confirmed candidate gets a second assessment that tries
-to refute it, so assessment uses more requests and budget. At every sensitivity,
-new reviews also report low-severity issues in the changed code, such as style,
-naming, test and documentation problems. Use the finding severity to separate them
-from defects. A resumed review keeps the PR prompt version and the reporting scope
+to refute it, so assessment uses more requests and budget. With `balanced` and
+`broad`, new reviews also report low-severity issues in the changed code, such as
+style, naming, test and documentation problems; `low_noise` leaves them out. Use the
+finding severity to separate them from defects. A resumed review keeps the PR prompt version and the reporting scope
 it started with.
 
 ## Subsequent branch reviews
@@ -148,10 +151,15 @@ If a new scan task reaches its output limit and token usage is known, Mortis can
 request one shorter response. Both requests use the same stage budget and output
 cap. Unknown usage keeps its reservation and blocks this recovery.
 
-`--second-pass` is an optional review experiment, disabled by default.
-`--second-pass=candidates` revisits only units whose first pass nominated a
-candidate. Do not
-enable it or increase limits as an implicit recovery step.
+Reviews from the CLI and the `review_*` Python functions run a second discovery
+pass by default. It revisits only units whose first pass nominated a candidate
+(`candidates`) and about doubles token use and review time. `--second-pass`
+revisits every reviewed unit and `--second-pass=off` disables the pass.
+`[review].second_pass` accepts `"candidates"`, `true` and `false`. A review with
+`incremental` or `skip_unchanged` runs no second pass unless one is selected.
+A failed second pass keeps first-pass results and returns a partial report with
+`second_pass_*` entries in `errors`. Do not change the pass or increase limits as
+an implicit recovery step.
 
 ## Graph and secret rotation
 
