@@ -35,13 +35,16 @@ that checkout. Use the current per-product guides as the canonical pages.
 
 | Engine change | Site files to inspect |
 | --- | --- |
-| Engine index | `src/content/docs/docs/engine/index.mdx` |
-| CLI installation, connection and skill installation | `src/content/docs/docs/engine/cli.md` |
+| Engine index and the documented Engine version | `src/content/docs/docs/engine/index.mdx` |
+| CLI installation and skill installation | `src/content/docs/docs/engine/cli.md` |
+| Connections, provider options and endpoints | `src/content/docs/docs/engine/providers.md` |
+| Commands, flags, exit codes and environment variables | `src/content/docs/docs/engine/commands.md` |
+| Report schemas and fields | `src/content/docs/docs/engine/report-format.md` |
 | Review scopes, incremental reviews and diff questions/descriptions | `src/content/docs/docs/engine/reviews.md` |
 | Trusted revision configuration and examples | `src/content/docs/docs/engine/configuration.md` |
 | Scan setup, Trivy and coverage | `src/content/docs/docs/engine/scans.md` |
 | Reports, saved runs and follow-up actions | `src/content/docs/docs/engine/saved-runs.md` |
-| Python installation, public entry points and report handling | `src/content/docs/docs/engine/python.md` |
+| Python installation, public entry points and report handling | `src/content/docs/docs/engine/python.md`, `src/content/docs/docs/engine/python-api.md` |
 | Product navigation, moved routes and headings | `src/data/doc-sections.ts`, `astro.config.mjs`, `src/data/doc-bookmarks.ts`, `src/pages/docs/[oldGuide].astro`, affected guide frontmatter and `tests/site.test.ts` |
 | Homepage commands and setup links | `src/components/ReviewDesk.astro`, `src/components/review-desk/content.ts`, `src/components/review-desk/Setup.astro` |
 | Comparisons or evidence links | `src/content/comparison.md`, `src/content/comparison-tools.ts`, `src/pages/comparison.astro`; review any version assertions in `tests/site.test.ts` |
