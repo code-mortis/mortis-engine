@@ -8,9 +8,19 @@ from collections.abc import Iterable
 from heapq import merge
 from urllib.parse import urlsplit
 
+MIN_SECRET_CHARS = 8
+
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def check_new_secret(value: str, name: str = "API keys") -> None:
+    """Reject a new credential that redaction would also remove from ordinary text."""
+    # Redaction replaces every occurrence of the value, so a short one would corrupt paths and source.
+    if value and len(value.strip()) < MIN_SECRET_CHARS:
+        raise ValueError(f"{name} must have at least {MIN_SECRET_CHARS} characters. "
+                         "Use a longer placeholder for a local endpoint without authentication.")
 
 
 class EndpointLookupError(ValueError):
@@ -71,7 +81,8 @@ def _literal_spans(text, lines, separator):
     while start >= 0:
         end = start + len(literal)
         for line in lines:
-            yield start, start + len(line)
+            if line:  # An empty line of a multi-line secret has no text to redact.
+                yield start, start + len(line)
             start += len(line) + len(separator)
         start = text.find(literal, end)
 

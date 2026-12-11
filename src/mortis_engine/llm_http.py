@@ -569,6 +569,10 @@ async def _bounded(awaitable, stopped, timeout):
             await _drain(task)
 
 
+# Stable names for hosts that add their own transport, such as streamed chat.
+response_json, request_id, bounded = _json, _request_id, _bounded
+
+
 async def post_json(client: httpx.AsyncClient, url: str, headers, body: dict | bytes,
                     *, stopped=lambda: False, timeout: float | None = 120, retry_codes=None, method="POST"):
     """Use exact bytes for signed requests; return (decoded object, safe request ID)."""

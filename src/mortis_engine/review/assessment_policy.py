@@ -42,6 +42,14 @@ validate_result = assessment.validate_result
 exact_repeat = assessment.exact_repeat
 
 
+def status_on_recurrence(status):
+    """Status of an earlier finding that a later review confirms again.
+
+    A resolved finding reopens; user triage states carry over.
+    """
+    return "open" if status == "resolved" else status
+
+
 def check(version):
     if version not in SUPPORTED_POLICIES:
         raise ValueError("The saved assessment policy is unsupported.")

@@ -458,9 +458,8 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
             if not assessment_result["suggestion_supported"]:
                 finding["suggestion_code"] = ""
             existing = next((item for item in previous["findings"] if item["id"] == finding_id), None)
-            # A confirmed recurrence reopens a resolved finding; user triage states still carry over.
-            if existing and existing["status"] != "resolved":
-                finding["status"] = existing["status"]
+            if existing:
+                finding["status"] = assessment_policy.status_on_recurrence(existing["status"])
             if finding_id not in finding_positions:
                 result["findings"].append(finding)
                 finding_positions[finding_id] = row["position"]

@@ -237,8 +237,7 @@ def _finding(value, candidate_id, result):
         old = next((old for old in value["context"].get("history", []) if old["id"] == identity), None)
         if not result["suggestion_supported"]:
             candidate["suggestion_code"] = ""
-        # A confirmed recurrence reopens a resolved finding; user triage states still carry over.
-        status = old["status"] if old and old["status"] != "resolved" else "open"
+        status = assessment_policy.status_on_recurrence(old["status"]) if old else "open"
         return {**candidate, "id": identity, "assessment": result, "status": status}
     from .security import digest
     from .security_scans.service import observe

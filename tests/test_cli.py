@@ -173,6 +173,14 @@ def test_short_api_key_is_rejected_before_probe_or_save(setup, monkeypatch, caps
     assert "at least 8 characters" in capsys.readouterr().err
 
 
+def test_short_extra_header_value_is_rejected_before_probe_or_save(setup, monkeypatch, capsys):
+    calls, vault = setup
+    monkeypatch.setenv("TEST_HEADER", "beta")
+    assert cli.main(arguments("work", "--headers-env", '{"X-Mode":"TEST_HEADER"}')) == 1
+    assert not calls and not vault.values and not config.config_path().exists()
+    assert "Extra header values must have at least 8 characters" in capsys.readouterr().err
+
+
 def test_failed_test_preserves_existing_profile_and_credentials(setup, monkeypatch, capsys):
     _, vault = setup
     assert cli.main(arguments()) == 0
