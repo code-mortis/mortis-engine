@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- New public module `mortis_engine.review.run_policy` for hosts that plan their own review runs, such as the Code Mortis app. `new_run` returns the policy markers and the resolved second pass of a new run. `mortis review` now takes them from the same function, so its behavior does not change. A host that saves these options with each run adopts new Engine policies with the upgrade, and its saved runs keep their own.
-- `mortis connect` rejects an extra header value shorter than 8 characters, as it does for an API key. Mortis removes every occurrence of these values from source and reports, so a short value such as `beta` changed ordinary text. Whitespace at the ends does not count. A profile with a shorter saved header value must get a longer value, or remove that header, the next time you save it with `mortis connect`. Hosts can apply the same rule with `mortis_engine.security.check_new_secret`.
-- Redaction of a credential that has an empty line, such as a key with a blank line between its parts, no longer adds `[redacted]` on that empty line.
+## 0.1.19 - 2026-12-11
+
+- New public module `mortis_engine.review.run_policy` for hosts that plan their own review runs, such as the Code Mortis app. `new_run` returns the policy markers and the resolved second pass of a new run. `mortis review` now takes them from the same function, so its behavior does not change. `new_run` rejects a `review_sensitivity` or `second_pass` value that repository settings do not allow. A host that saves these options with each run adopts new Engine policies with the upgrade, and its saved runs keep their own.
+- `mortis connect` rejects an extra header value shorter than 8 characters, as it does for an API key. Mortis removes every occurrence of these values from source and reports, so a short value such as `beta` changed ordinary text. Whitespace at the ends does not count. A profile with a shorter saved header value must get a longer value, or remove that header, the next time you save it with `mortis connect`. The error names the header. An extra header value entered as JSON must be a string. Hosts can apply the same rule with `mortis_engine.security.check_new_secret`, which accepts an empty value.
+- Redaction of a credential that has an empty line, such as a key with a blank line between its parts, no longer adds `[redacted]` on that empty line. A credential saved with whitespace at its ends is now also removed without that whitespace, when the trimmed value has at least 8 characters.
 - New public names for hosts: `assessment_policy.status_on_recurrence`, `llm_http.response_json`, `llm_http.request_id`, `llm_http.bounded` and `llm_bedrock.aws_session`.
 
 ## 0.1.18 - 2026-12-11

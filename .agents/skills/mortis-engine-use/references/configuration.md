@@ -24,7 +24,10 @@ Supported protocols are `openai`, `openai-responses`, `anthropic` and
 `--protocol` and `--base-url`. Bedrock uses Converse. Select a model or inference
 profile with the tool and structured-output support Mortis needs. Bedrock can use `--ambient-auth` with
 `--options '{"aws_region":"us-east-1","aws_profile":"work"}'` instead of a key.
-`--headers-env` maps header names to environment-variable names.
+`--headers-env` maps header names to environment-variable names. API keys and
+extra header values need at least 8 characters, not counting whitespace at the
+ends, because redaction removes every occurrence. This also applies to a value
+that a profile keeps when you save it again.
 
 Profiles live under `$XDG_CONFIG_HOME/mortis/config.toml` (default
 `~/.config/mortis/config.toml`); credentials remain environment or OS-vault
