@@ -62,6 +62,9 @@ def _history(reports):
 async def _ask(session, stage, key, context, instructions, schema, validator, options):
     context = review_context.sanitize(context, session.credentials)
     supplied, selected_schema, history = evidence.prepare(context, schema)
+    if stage == "assessment" and assessment.history_context_policy(options):
+        # Only the request changes; the pinned context and the validator keep the full history.
+        supplied = assessment.supplied_history(supplied)
     return await session.ask(
         stage, key, instructions=instructions + evidence.SELECTION_INSTRUCTIONS,
         context=supplied, schema=selected_schema,
@@ -95,6 +98,7 @@ async def _assess(repo, env, run, snapshot, previous, session, *, candidate_id=N
             options = {**options, "_evidence_policy": planning.saved_evidence_policy(saved["options"]),
                        "_test_target_policy": saved["options"].get("_test_target_policy"),
                        "_review_scope_policy": saved["options"].get("_review_scope_policy"),
+                       "_assessment_history_policy": saved["options"].get("_assessment_history_policy"),
                        "_assessment_policy": saved_assessment_policy(saved["options"])}
             run = SimpleNamespace(base_sha=run.base_sha, head_sha=run.head_sha,
                                   config={**run.config, "settings": options})

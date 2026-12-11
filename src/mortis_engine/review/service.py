@@ -133,6 +133,10 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             # Saved runs without the marker keep the original exclusion of style and optional issues.
             options["_review_scope_policy"] = saved.get("review_scope_policy") if saved else policy.REVIEW_SCOPE_POLICY
             policy.review_scope(options)
+            # Saved runs without the marker keep the repeated history in their assessment requests.
+            options["_assessment_history_policy"] = (saved.get("assessment_history_policy") if saved
+                                                     else assessment.HISTORY_CONTEXT_POLICY)
+            assessment.history_context_policy(options)
             options["_final_repair_policy"] = saved.get("final_repair_policy") if saved else engine.FINAL_REPAIR_POLICY
             if options["_final_repair_policy"] not in {None, engine.FINAL_REPAIR_POLICY}:
                 raise ValueError("The saved final repair policy is unsupported.")
@@ -214,6 +218,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "source_tool_policy": source_tool_policy, "evidence_policy": options["_evidence_policy"],
                     "test_target_policy": options["_test_target_policy"],
                     "review_scope_policy": options["_review_scope_policy"],
+                    "assessment_history_policy": options["_assessment_history_policy"],
                     "discovery_result_policy": options["_discovery_result_policy"],
                     "validation_recovery_policy": options["_validation_recovery_policy"],
                     "final_repair_policy": options["_final_repair_policy"],
