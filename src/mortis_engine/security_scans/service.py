@@ -17,6 +17,7 @@ from mortis_engine.history import encode
 from mortis_engine.llm_http import _drain
 from mortis_engine.review import file_policy, source
 from mortis_engine.review.context import sanitize
+from mortis_engine.review.errors import Cancelled
 from mortis_engine.review.settings import RunLimits
 from mortis_engine.security import digest
 
@@ -32,7 +33,7 @@ class ScanOptions(RunLimits):
     effort: Literal["low", "medium", "high"] = "high"
     language: str = Field(default="English", min_length=1, max_length=100)
     timeout_seconds: int | None = Field(default=None, ge=1, le=3600, strict=True)
-    exclusions: str = Field(default="", max_length=4000)
+    exclusions: str = Field(default="", max_length=file_policy.MERGED_PATTERN_CHARS)
 
 
 def grade_for(severities):
@@ -327,7 +328,19 @@ def scan_inputs(item, findings, session, scan_policy):
 
 
 async def scan(repository, *, ref="HEAD", session, options=None, previous=None, scanner=None,
-               progress=lambda value: None, continuous=True, scan_policy=SCAN_POLICY):
+               progress=lambda value: None, continuous=True, scan_policy=SCAN_POLICY,
+               stopped=lambda: False, advisory_lookup=None, on_unit=None, history_for=None):
+    """Scan one commit and return the report.
+
+    A host passes `stopped` to cancel (it returns true or raises `Cancelled`), `advisory_lookup` to read
+    advisories with its own access, and `on_unit` to save each result when it completes. `on_unit` receives
+    `{"stage": "analysis" | "assessment" | "verification", ...}` with the unit, the candidate row and its
+    finding, or the finding id and its verdict. `history_for(proposal, history, item)` selects the earlier
+    findings that the assessment of a proposal sees, when the host has its own history policy.
+    """
+    cancelled, notify = stopped, on_unit or (lambda value: None)
+    advisory_lookup = advisory_lookup or advisories.dependency_advisory
+    history_for = history_for or assessment_history
     options = ScanOptions.model_validate(options or {}).model_dump()
     inference_options = {**options, "_scan_policy": scan_policy}
     deadline = time.monotonic() + options["timeout_seconds"] if options["timeout_seconds"] else None
@@ -339,6 +352,8 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                             if stage in {"security_analysis", "security_assessment"} and row["status"] == "completed"}
 
     def stopped():
+        if cancelled():
+            raise Cancelled("Security scan cancelled.")
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Security scan reached its overall time limit.")
         return False
@@ -411,6 +426,8 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 result = await selected_scanner(item, options.get("timeout_seconds") or 300, item.stopped)
             else:
                 result = await asyncio.to_thread(selected_scanner, item, options.get("timeout_seconds") or 300, item.stopped)
+        except Cancelled:
+            raise
         except Exception as exc:
             stages["trivy"] = {"status": "failed", "error": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
             for stage in ("analysis", "assessment", "verification"):
@@ -490,11 +507,15 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 units.append({"task": "analysis:" + path, "status": "completed" if complete else "failed"})
                 if not complete:
                     problems.append(f"Security analysis incomplete for {path}: required source remains unavailable.")
+            except Cancelled:
+                raise
             except Exception as exc:
                 units.append({"task": "analysis:" + path, "status": "failed"})
                 problems.append(f"Security analysis incomplete for {path}: {item.redact(str(exc))[:1000]}")
             finally:
                 track(row, False)
+            notify({"stage": "analysis", "unit": units[-1], "path": path,
+                    "proposals": [proposal for proposal, _ in proposals_by_path.get(path, ())]})
 
         report_progress()
         await dispatch(enumerate(code_paths), options["concurrency"], None, analyze, lambda _: None,
@@ -533,7 +554,7 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
             try:
                 saved = saved_history.assessment_input(session.run_id, candidate_id) if continuous and saved_history else None
                 context = saved["context"] if saved else {
-                    "proposal": proposal, "history": assessment_history(proposal, current_history(), item),
+                    "proposal": proposal, "history": history_for(proposal, current_history(), item),
                     "head_sha": sha, "diff": "",
                     "sources": {"current": {path: item.source(path) for path in paths}}}
 
@@ -565,6 +586,8 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 if not continuous:
                     assessed = SecurityAssessment.model_validate(assessed, strict=True).model_dump()
                 row.update(status="completed", result=assessed)
+            except Cancelled:
+                raise
             except Exception as exc:
                 row.update(status="failed", result=None, error=item.redact(str(exc))[:1000])
             return row
@@ -584,6 +607,7 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
             candidate_rows.append(row)
             counts["assessed_candidates"] += 1
             counts[(assessed["verdict"] if assessed else "failed") + "_candidates"] += 1
+            finding = None
             if assessed and assessed["verdict"] == "confirmed":
                 fingerprint = digest(json.dumps(["code", proposal["path"], proposal["category"],
                                                  proposal["evidence"][0]["quote"], proposal["title"]]))
@@ -591,7 +615,9 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 evidence = {**proposal, "kind": "code", "source_sha": sha,
                             "source_hash": item.inventory[proposal["path"]]["hash"],
                             "fingerprint": fingerprint, "assessment": assessed, "sources": ["mortis"]}
-                old = next((row for row in findings if row["id"] == identity), previous_ids.get(identity))
+                # A host keeps its own finding ids, so an earlier finding can also match by fingerprint.
+                old = (next((row for row in findings if row["id"] == identity), previous_ids.get(identity))
+                       or by_fingerprint.get(fingerprint))
                 finding = observe(evidence, old)
                 findings = [row for row in findings if row["id"] != finding["id"]]
                 findings.append(finding)
@@ -602,6 +628,7 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 if continuous:
                     findings.sort(key=lambda old: finding_positions.get(old["id"], -1))
             assessment_progress("assessment")
+            notify({"stage": "assessment", "candidate": row, "finding": finding})
 
         assessment_progress("assessment")
         await dispatch(remaining, options["concurrency"], select, assess, accept, continuous=continuous,
@@ -645,12 +672,14 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                         verdict = {"verdict": "uncertain", "explanation": "Required source remains unavailable for fix verification."}
                 else:
                     checking = asyncio.create_task(asyncio.to_thread(deterministic_fix, item, old, result,
-                        advisory_lookup=lambda evidence, packages: advisories.dependency_advisory(evidence, packages, item.stopped, advisory_cache)))
+                        advisory_lookup=lambda evidence, packages: advisory_lookup(evidence, packages, item.stopped, advisory_cache)))
                     try:
                         verdict = await asyncio.shield(checking)
                     finally:
                         # The worker still owns snapshot files until its deterministic check settles.
                         await _drain(asyncio.gather(checking, return_exceptions=True))
+            except Cancelled:
+                raise
             except Exception as exc:
                 verdict = {"verdict": "uncertain", "explanation": item.redact(str(exc))[:1000]}
             return index, verdict
@@ -674,6 +703,9 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         def accept_verification(completed):
             index, verdict = completed
             verified[index] = verdict
+            progress({"phase": "verification", **counts, "confirmed_findings": len(confirmed_ids),
+                      "selected_verifications": len(pending), "completed_verifications": len(verified)})
+            notify({"stage": "verification", "finding_id": previous_findings[index]["id"], "result": verdict})
 
         await dispatch(pending, options["concurrency"], select_verifications, verify_row, accept_verification,
                        continuous=True)

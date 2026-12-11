@@ -205,13 +205,18 @@ class Snapshot:
             if not entry:
                 continue
             metadata, path = entry.split("\t", 1)
-            relative_path(path)
             mode, kind, blob, size = metadata.split()
             if any(part in EXCLUDED for part in PurePosixPath(path).parts):
                 self.excluded.append({"path": path, "reason": "Generated, dependency or cache directory"})
                 continue
             if mode not in {"100644", "100755"} or kind != "blob":
                 self.excluded.append({"path": path, "reason": "Symlink or submodule is not followed"})
+                continue
+            try:
+                relative_path(path)
+            except ValueError:
+                # One unusable path leaves the scan partial; it does not end it.
+                self.problems.append({"path": path, "reason": "Repository path cannot be used as security evidence"})
                 continue
             if int(size) > 4_000_000:
                 self.problems.append({"path": path, "reason": "File exceeds the 4 MB evidence limit"})
@@ -249,6 +254,8 @@ class Snapshot:
             if ".generated." in name or ".min." in name or name.endswith((".pb.go", "_pb2.py", "_pb2_grpc.py")) or name in {"package-lock.json", "npm-shrinkwrap.json"}:
                 self.inventory[path]["code"] = False
                 self.excluded.append({"path": path, "reason": "Generated code or resolved dependency data is checked by Trivy, not AI"})
+            elif file_policy.additionally_excluded(path, self.policy):
+                self.excluded.append({"path": path, "reason": "Excluded from AI analysis by repository settings; Trivy may inspect it"})
             elif not self.inventory[path]["code"]:
                 self.excluded.append({"path": path, "reason": "No AI analysis for this file type or protected instruction path; Trivy may inspect it as data"})
 

@@ -1097,3 +1097,59 @@ def test_missing_historical_key_withholds_source_instead_of_generating_a_new_key
     with pytest.raises(ValueError, match="cannot be read safely"):
         sanitize("source with value", {"redaction_rules": [rule]})
     assert not (tmp_path / "mortis/security.key").exists()
+
+
+def test_a_host_cancels_a_scan_and_saves_each_result_when_it_arrives(repository):
+    from mortis_engine.review.errors import Cancelled
+
+    def cancel():
+        raise Cancelled("The host cancelled the job.")
+
+    class Stopping(EmptySession):
+        async def ask(self, stage, key, **kwargs):
+            cancel()
+
+    for arguments in ({"session": EmptySession(), "stopped": lambda: True}, {"session": EmptySession(), "stopped": cancel},
+                      {"session": Stopping()}):
+        with pytest.raises(Cancelled):
+            asyncio.run(service.scan(repository, scanner=scan_result, **arguments))
+    events, seen = [], []
+
+    def history_for(proposal, history, item):
+        seen.append(proposal)
+        return []
+
+    report = asyncio.run(service.scan(repository, session=EmptySession(), scanner=scan_result, on_unit=events.append,
+                                      history_for=history_for))
+    assert report["status"] == "completed" and not seen
+    assert sorted(event["unit"]["task"] for event in events) == ["analysis:a.py", "analysis:guard.py"]
+    assert all(event["stage"] == "analysis" and event["proposals"] == [] for event in events)
+
+
+def test_a_host_supplies_its_identity_key_and_trivy_installation(repository, monkeypatch, tmp_path):
+    with pytest.raises(ValueError, match="32 bytes"):
+        scanner.use_identity_key(b"short")
+    monkeypatch.setattr(scanner, "_host_key", None)
+    scanner.use_identity_key(b"k" * 32)
+    assert scanner.identity_key() == scanner.identity_key(create=False) == b"k" * 32
+    assert not (tmp_path / "state/mortis/security.key").exists()
+    calls = []
+    monkeypatch.setattr(scanner, "offline_prefix", lambda: [])
+
+    def run(args, root, env, timeout, stopped):
+        calls.append((args, env, timeout))
+        return (0, "Version: 9.9.9", "") if args[-1] == "--version" else (0, '{"SchemaVersion":2,"Results":[]}', "")
+
+    cache = tmp_path / "host-cache"
+    with source.local_repository(repository) as (repo, env), tempfile.TemporaryDirectory() as temporary:
+        item = engine.Snapshot(Path(temporary), source.resolve_commit(repo, env, "HEAD"), env, lambda: False,
+                               git=repo, key=scanner.identity_key())
+        item.populate()
+        result = scanner.trivy(item, None, binary="/opt/host/trivy", version="9.9.9", cache_dir=cache,
+                               env={"SSL_CERT_FILE": "/etc/ssl/host.pem"}, run=run)
+    assert result["metadata"]["version"] == "9.9.9" and cache.stat().st_mode & 0o777 == 0o700
+    final, environment, timeout = calls[-1]
+    assert final[0] == "/opt/host/trivy" and str(cache) in final and environment["SSL_CERT_FILE"] == "/etc/ssl/host.pem"
+    # No time limit: the process waits for `stopped`, and Trivy is told not to stop itself after five minutes.
+    assert timeout is None and final[final.index("--timeout") + 1] == f"{(1 << 63) - 1}ns"
+    assert calls[0][2] == 10 and calls[1][2] == 300
