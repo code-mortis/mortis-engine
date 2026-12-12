@@ -457,6 +457,37 @@ def _independent_batch(repo, env, run, pending, previous, concurrency, *, active
     return sorted((row for row in heads if row[0] not in blocked), key=order)[:concurrency]
 
 
+def outcome(report):
+    """Open findings, full coverage and verified fixes of a final review, for hosts that publish it."""
+    coverage = report.get("coverage", {})
+    covered = len(coverage.get("completed", [])) + len(coverage.get("reused", []))
+    # Every selected file was reviewed and no file, stage or affected caller review failed.
+    fully_covered = (covered == len(coverage.get("selected", []))
+                     and not coverage.get("waived") and not coverage.get("failed")
+                     and not report.get("errors") and not report.get("stage_errors")
+                     and (report.get("affected_callers") or {}).get("status") not in {"partial", "failed"})
+    current = {finding.get("id") for finding in report["findings"]}
+    earlier = [row for row in report.get("history", [])
+               if row["status"] == "open" and row["id"] not in current and isinstance(row.get("snapshot"), dict)]
+    complete = report.get("status") in {"completed", "skipped"} and report.get("workflow_status") == "completed"
+    # An uncertain verdict on another finding does not weaken a completed "fixed" verification.
+    uncertain_only = report.get("status") in {"completed", "skipped", "partial"} and fully_covered
+    usable = not coverage.get("waived") and (complete or uncertain_only)
+    return {
+        "open_findings": [{"id": finding.get("id"), "severity": finding.get("severity")}
+                          for finding in report["findings"] if finding.get("status", "open") == "open"]
+                         + [{"id": row["id"], "severity": row["snapshot"].get("severity")} for row in earlier],
+        "earlier_open_findings": [{**row["snapshot"], "source_sha": row["snapshot"].get("source_sha") or row.get("sha")}
+                                  for row in earlier],
+        "fully_covered": fully_covered,
+        "verified_fixes": [
+            {"id": row["id"], "source_sha": check["original_sha"]} for row in report.get("history", [])
+            if usable and row["status"] == "resolved" and (check := row.get("verification"))
+            and check["status"] == "completed" and check["verdict"] == "fixed" and check["head_sha"] == report.get("head_sha")
+        ],
+    }
+
+
 async def postprocess(repo, env, report, options, session, *, history=(), progress=lambda value: None,
                       continuous=True, stopped=lambda: False):
     """Assess candidates, retain history, optionally verify fixes and summarize pinned changes."""
@@ -469,6 +500,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
         result["history"] = [{**item, "observation": "not_observed"} for item in previous["findings"]]
         result["summary"] = {"status": "skipped", "reason": "A compatible review already covered identical content."}
         result["workflow_status"] = "completed"
+        result.update(outcome(result))
         return result
     if options.get("auto_resolve") and not report.get("coverage", {}).get("waived"):
         original = {"head_sha": report["head_sha"], "findings": [
@@ -610,4 +642,5 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
     result["workflow_status"] = "partial" if incomplete else "completed"
     if incomplete and result["status"] == "completed":
         result["status"] = "partial"
+    result.update(outcome(result))
     return result

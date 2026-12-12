@@ -150,6 +150,14 @@ pass them back on resume; a saved run keeps its own policies after an upgrade.
 `mortis_engine.security.check_new_secret(value, name)` applies the 8-character
 minimum to a credential before the host saves it.
 
+A review report has `open_findings` (`{"id", "severity"}`, current and earlier),
+`earlier_open_findings` (saved findings with `source_sha`), `fully_covered` and
+`verified_fixes` (`{"id", "source_sha"}`); publish these instead of deriving them.
+A host without history between jobs carries a finalized review with
+`History(repo).export_review(run_id)` and, in the next job,
+`History(repo).import_review(record, base=BASE, head=HEAD)`. The record keeps the
+triage decisions of the review scope.
+
 ## Workflows on a host session
 
 A host with its own jobs and storage runs the Engine workflows with a session that

@@ -12,6 +12,12 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
+EXPORT_VERSION = "mortis.review-export/v1"
+# Fields that the comparison, carried findings and fix verification read from a finalized review.
+EXPORT_FIELDS = ("schema_version", "base_sha", "head_sha", "status", "workflow_status", "coverage",
+                 "errors", "stage_errors", "settings", "findings", "history", "candidates")
+DECISIONS = {"open", "dismissed"}
+
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
@@ -57,6 +63,7 @@ class History:
         if not root.is_absolute():
             raise ValueError("XDG_STATE_HOME must be an absolute path.")
         self.repository = str(git_dir.resolve())
+        self.path = str(Path(repository).resolve())
         identity = hashlib.sha256(os.fsencode(self.repository)).hexdigest()
         directory = Path(repository).resolve()
         worktree = next((p for p in (directory, *directory.parents) if (p / ".git").exists()), git_dir)
@@ -196,6 +203,64 @@ class History:
             row = self.db.execute("SELECT * FROM scan_completions WHERE run=?", (run_id,)).fetchone()
             if row is not None:
                 self._index_scan_completion(row, report)
+
+    def export_review(self, run_id):
+        """Return a finalized review with the triage decisions of its scope, for import into another history."""
+        row = self.row(run_id, "review")
+        report = self.report(run_id)
+        try:
+            retained = {name: report[name] for name in EXPORT_FIELDS}
+            if "affected_callers" in report:
+                retained.update(affected_callers=report["affected_callers"], units=report["units"])
+        except KeyError as exc:
+            raise ValueError("This saved review is incomplete and cannot be exported.") from exc
+        plan = json.loads(row["plan"])
+        triage = [dict(event) for event in self.db.execute(
+            "SELECT finding, version, run, previous, state, reason, created FROM triage_events"
+            " WHERE kind='review' AND scope=? ORDER BY finding, version", (row["scope"],))]
+        return {"schema_version": EXPORT_VERSION, "run_id": run_id, "started": row["started"],
+                "plan": {key: plan[key] for key in ("comparison",) if key in plan}, "report": retained,
+                "triage": triage}
+
+    def import_review(self, record, *, base, head):
+        """Save an exported review and its decisions as a finalized run of the base...head commit scope.
+
+        A later review of that scope uses it as its baseline after the usual checks of the
+        original base, policy and ancestry.
+        """
+        from .review.service import scope_ref
+        from .review.source import local_repository
+
+        try:
+            run_id, started, plan, report = (record[key] for key in ("run_id", "started", "plan", "report"))
+            events = [(event["finding"], event["version"], event["run"], event["previous"], event["state"],
+                       event["reason"], event["created"]) for event in record["triage"]]
+            valid = (record["schema_version"] == EXPORT_VERSION and re.fullmatch("[a-f0-9]{32}", run_id)
+                     and type(started) in (int, float) and isinstance(plan, dict) and isinstance(report, dict)
+                     and report.get("schema_version") == "mortis.review/v1"
+                     and all(isinstance(finding, str) and type(version) is int and version > 0
+                             and isinstance(run, str) and previous in DECISIONS and state in DECISIONS
+                             and isinstance(reason, str) and type(created) in (int, float)
+                             for finding, version, run, previous, state, reason, created in events))
+        except (KeyError, TypeError) as exc:
+            raise ValueError("Unsupported review export.") from exc
+        try:
+            if not valid:
+                raise ValueError
+            encoded = encode(plan), encode(report)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Unsupported review export.") from exc
+        with local_repository(self.path) as (repo, env):
+            scope = f"{scope_ref(repo, env, base)}...{scope_ref(repo, env, head)}"
+        try:
+            with self.db:
+                self.db.execute("INSERT INTO runs VALUES (?, 'review', ?, ?, ?, ?)",
+                                (run_id, scope, started, *encoded))
+                self.db.executemany("INSERT INTO triage_events VALUES ('review', ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    [(scope, *event) for event in events])
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("This history already has the review or one of its decisions.") from exc
+        return run_id
 
     def _index_scan_completion(self, row, report):
         parent, redaction = None, None
