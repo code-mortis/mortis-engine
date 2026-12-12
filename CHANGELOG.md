@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A review report has four new fields for hosts that publish it, such as Mortis Action: `open_findings`, `earlier_open_findings`, `fully_covered` and `verified_fixes`. They give the open findings with their severity, including earlier findings that are still open, whether the review covered every selected file, and the earlier findings that a verified fix resolved. Before, a host had to derive them from `findings`, `history` and `coverage`. Other fields do not change.
+- `History.export_review` and `History.import_review` carry a finalized review and the triage decisions of its scope from one history to another, for a host that keeps no history between jobs. The next review of the imported scope can use it as its baseline.
+
 ## 0.1.20 - 2026-12-12
 
 - Hosts that run their own jobs, such as the Code Mortis app, can now run the Engine workflows without a copy of them. `mortis` commands do not change, except where a line below says so.

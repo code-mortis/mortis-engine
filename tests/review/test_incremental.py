@@ -130,6 +130,38 @@ def test_incremental_review_and_unchanged_skip(repo, comparison_repo, provider, 
     assert paths(review(incremental=False, skip_unchanged=False), "completed") == comparison_repo
 
 
+def test_exported_review_is_the_baseline_in_another_history(repo, comparison_repo, provider, connection,
+                                                             tmp_path_factory, monkeypatch):
+    requests, behavior = provider
+    behavior["report_finding"] = True
+    base = git(repo, "rev-parse", "main")
+    overrides = {"incremental": True, "skip_unchanged": True}
+    first = review_commits(repo, base=base, head=git(repo, "rev-parse", "HEAD"), connection=connection,
+                           get_credentials=dict, overrides=overrides)
+    finding, = first["findings"]
+    assert first["open_findings"] == [{"id": finding["id"], "severity": "high"}]
+    assert first["earlier_open_findings"] == [] and first["fully_covered"] and first["verified_fixes"] == []
+    with History(repo) as history:
+        exported = json.loads(json.dumps(history.export_review(first["run_id"])))
+    assert exported["triage"] == [] and "summary" not in exported["report"]
+
+    behavior["report_finding"] = False
+    head = commit(repo, {"b.py": "b = 2\n"})
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("next-job-state")))
+    with History(repo) as history:
+        assert history.import_review(exported, base=base, head=head) == first["run_id"]
+        with pytest.raises(ValueError, match="already has the review"):
+            history.import_review(exported, base=base, head=head)
+    second = review_commits(repo, base=base, head=head, connection=connection, get_credentials=dict,
+                            overrides=overrides)
+    assert second["comparison"] == {"strategy": "incremental", "reason": "compatible_ancestor",
+                                    "baseline_run_id": first["run_id"], "baseline_head_sha": first["head_sha"]}
+    assert paths(second, "completed") == ["b.py"] and requests["analysis"][-1][0]["path"] == "b.py"
+    assert second["findings"] == [] and second["open_findings"] == [{"id": finding["id"], "severity": "high"}]
+    earlier, = second["earlier_open_findings"]
+    assert earlier["id"] == finding["id"] and earlier["source_sha"] == first["head_sha"]
+
+
 def test_reverting_reviewed_dependency_rechecks_caller(repo, tmp_path_factory, monkeypatch, provider, connection):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("incremental-state")))
     original = "def total(amount):\n    return amount\n"

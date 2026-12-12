@@ -319,6 +319,8 @@ recorded results are in the companion `mortis-benchmarks` project.
 
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.
 
+A review report also states what a host publishes, so the host does not repeat these rules. `open_findings` lists each open finding as `{"id", "severity"}`: the open findings of this run, then the open findings of earlier runs that this run did not report again. `earlier_open_findings` holds the saved finding of each earlier one, with `source_sha`, the commit where it was observed. `fully_covered` is true when every selected file was reviewed or reused, and no file, stage or affected caller review failed. `verified_fixes` lists `{"id", "source_sha"}` for each earlier finding that this run resolved after a completed `fixed` verification at its head. It is empty when coverage was waived or the review is incomplete for another reason than an uncertain verdict. A dismissal recorded after the review does not change these fields; `mortis findings` shows the current decisions. Reports saved before 0.1.21 do not have these fields.
+
 ## Save and export reports
 
 Use `--output` once or several times to save a review or security scan. The filename
@@ -656,6 +658,16 @@ with the upgrade and a saved run keeps its own. `mortis_engine.security.check_ne
 applies the minimum length to an API key or extra header value before a profile saves it, including
 a value that the profile keeps from before. It accepts an empty value, so reject a missing credential
 separately.
+
+A host that keeps no history between jobs, such as a CI workflow, can carry a finalized review
+to the next job. `History(repo).export_review(run_id)` returns a JSON-compatible record
+(`mortis.review-export/v1`) with the report fields that a later comparison, carried findings and fix
+verification read, and the triage decisions of the review's scope. In the next job,
+`History(repo).import_review(record, base=BASE, head=HEAD)` saves it as a finalized review of the
+commit comparison that `mortis review --base BASE --head HEAD` uses. The next review checks the original
+base, policy and ancestry before it reuses coverage. An import into a history that already has the
+review or one of its decisions raises `ValueError`. The record holds source excerpts from the report;
+protect it as you protect the report.
 
 A host can also run the workflows themselves on its own jobs and storage:
 
