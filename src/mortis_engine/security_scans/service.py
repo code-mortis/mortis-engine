@@ -497,9 +497,8 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         except Cancelled:
             raise
         except Exception as exc:
-            # The scan ends here, so its secret rules can be complete before the saved history is redacted.
+            # The scan ends here, so its secret rules can be complete before the report is redacted.
             item.secret_rules.extend(previous_rules)
-            invalid_history = engine.redacted_context(item, invalid_history)
             stages["trivy"] = {"status": "failed", "error": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
             for stage in ("analysis", "assessment", "verification"):
                 stages[stage] = {"status": "skipped"}
@@ -507,8 +506,9 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
             progress({"phase": "report"})
             failure = "Trivy did not complete security checks; AI analysis was withheld."
             invalid_details = [row for row in problem_details if row["code"] == PROBLEM_INVALID_HISTORY]
-            return {"schema_version": "mortis.security/v1", "repository": repository_name, "commit": sha, "ref": ref,
-                "status": "failed", "grade": None, "rating_policy": "highest-unresolved-severity/v1",
+            # Redact as the completed report does; a record that cannot be redacted safely stops the scan.
+            return engine.redacted_context(item, {"schema_version": "mortis.security/v1", "repository": repository_name,
+                "commit": sha, "ref": ref, "status": "failed", "grade": None, "rating_policy": "highest-unresolved-severity/v1",
                 "findings": [{**old, "outcome": "not_observed"} for old in previous_findings],
                 "assessments": [], "verifications": [], "stages": stages,
                 "problems": [failure, *(row["message"] for row in invalid_details)],
@@ -516,7 +516,7 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 "invalid_history": invalid_history,
                 "coverage": {"inventory": item.inventory, "excluded": item.excluded, "units": [],
                              "selected_files": sum(row["code"] for row in item.inventory.values()), "completed_files": 0},
-                "scanner": {}, "generated_at": datetime.now(UTC).isoformat()}
+                "scanner": {}, "generated_at": datetime.now(UTC).isoformat()})
         for value in result["problems"]:
             problem(PROBLEM_SCANNER, value)
         stages["trivy"] = {"status": "partial" if result["problems"] else "completed", "metadata": result.get("metadata", {})}

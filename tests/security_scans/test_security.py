@@ -1313,6 +1313,23 @@ def test_trivy_failure_keeps_problem_details_and_set_aside_history(repository):
     assert [row["id"] for row in report["findings"]] == ["good"]
 
 
+def test_trivy_failure_report_is_redacted_like_a_completed_report(repository):
+    raw = "plainvalue-marker-5678"
+    commit(repository, {"config.py": f"setting = '{raw}'\n"})
+
+    def failing(item, timeout, stopped):
+        raise ValueError("Trivy failed")
+
+    key = scanner.identity_key()
+    secret = retained("leak", kind="secret", rule_id="token", match_offset=0, match_bytes=len(raw),
+                      identity=engine.secure_digest("token\0" + raw, key), message=f"found {raw}")
+    previous = {"schema_version": "mortis.security/v1", "findings": [secret]}
+    report = asyncio.run(service.scan(repository, session=EmptySession(), scanner=failing, previous=previous))
+    assert report["status"] == "failed" and [row["id"] for row in report["findings"]] == ["leak"]
+    assert raw not in json.dumps(report)
+    assert_problem_details(report)
+
+
 def test_problem_details_code_snapshot_scanner_and_grade_problems(repository, monkeypatch):
     commit(repository, {"ok\x07.py": "y = 1\n"})
 
