@@ -20,6 +20,9 @@ proposals. **There is no plan yet.** The files hold findings and proposals only.
 | [7-saved-runs.md](7-saved-runs.md) | Request time, the model of review time and the ideal time, from saved runs and benchmark results |
 | [8-latency-references.md](8-latency-references.md) | Public evidence for realistic goals: latency and size, limits of other tools, request time, tolerated wait |
 | [9-goals.md](9-goals.md) | The goals, with today's values and targets |
+| [10-code-graph.md](10-code-graph.md) | What the optional code graph contains, costs and does in a review today |
+| [11-source-requests.md](11-source-requests.md) | What the model asks for in its source rounds, and where the tokens go, from 953 runs |
+| [12-graph-references.md](12-graph-references.md) | Public evidence on code graphs and program structure with an LLM: tokens, time and quality |
 
 ## The two problems
 
@@ -79,6 +82,7 @@ of the same work at the full `concurrency`, with no serial groups and no waits.
 | DG3: failure isolation | One failed request affects only its own batch | 2 timeouts stopped the stage: 10 of about 27 batches ran |
 | DG4 (a): bounded chain | The longest chain of a batch is at most 2 times the average | 4.2 times in the cancelled run |
 | DG4 (b): time that the second pass adds | At most about 70% in a review of one batch | About 130% (4.8 against 11.0 minutes) |
+| DG5: fewer source rounds | At least 75% of the first-pass batches finish in at most 2 requests | 33%. 36% use 5 requests |
 
 **Assessment goals.**
 
@@ -88,6 +92,7 @@ of the same work at the full `concurrency`, with no serial groups and no waits.
 | AG2 (a): constant cost | The largest token use of a candidate is at most 3 times the median | 1.5 to 10 times |
 | AG2 (b): requests | At most 1.5 requests for each candidate | 1.2 to 1.9 |
 | AG3: failure isolation | One failed request affects only its own candidate | One request with unknown consumption fails all later requests |
+| AG4: evidence in the first request | At most 20% of the candidates need a second request | 38.5% |
 
 **Goals for the whole review.** RG1: observed time is at most 1.25 times the ideal time.
 Today: 1.4 to 3.2 with candidates. RG2: time by amount of work (model A, `effort = high`,
@@ -131,6 +136,21 @@ See [9-goals.md](9-goals.md).
     minutes with it.
 11. An input of 200k tokens adds only seconds. The growing context costs tokens, and the
     serial order costs time.
+12. In discovery, 39.8% of the tool calls read lines that the request already contains.
+    Definitions of used symbols are 22.3% of the calls, and imported files are 17.8%.
+13. 36% of the first-pass batches use 5 requests. The exploration rounds produce 58% of
+    the output of such a chain, and 73% of the discovery input tokens are in round 1 and
+    later.
+14. In assessment, `history` and `prior_candidates` are 73.5% of the round-0 input bytes.
+    Assessment marks only 4% of the candidates as duplicates.
+15. The final citations cover a median of 6.4% of the lines that assessment supplies.
+    38.5% of the candidates need a second request.
+16. The code graph of today only adds whole neighbor files to a request, so it can only
+    add tokens. It has symbol ranges, but no call edges. No usable measurement of its
+    effect exists.
+17. In other tools and in research, a graph as an optional tool of the model adds turns
+    and tokens. A graph that assembles a slice before the request saves tokens. A slice
+    anchored to the change is the best measured context for a review.
 
 ## Status
 
@@ -152,6 +172,11 @@ second pass: "second pass off by default" and "delete the second pass". See
 - A second round of four investigations (three on public sources, one read-only on saved
   runs and benchmark results) produced [7-saved-runs.md](7-saved-runs.md) and
   [8-latency-references.md](8-latency-references.md).
+- A third round of four investigations studied the code graph: the graph in the source,
+  the source requests in 953 saved and benchmark runs (read-only), other tools, and
+  published research. It produced [10-code-graph.md](10-code-graph.md),
+  [11-source-requests.md](11-source-requests.md) and
+  [12-graph-references.md](12-graph-references.md).
 - The saved run was read with `mortis runs` and with a read-only SQLite connection.
   No run was resumed, retried or changed. No provider was called.
 - No test and no benchmark ran. Every effect in the proposals is an estimate until it is

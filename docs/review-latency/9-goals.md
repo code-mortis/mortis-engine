@@ -9,8 +9,8 @@ group gives the result for the whole review.
 | Group | Goals |
 | --- | --- |
 | Condition | M: measurement |
-| Discovery | DG1 efficiency, DG2 the second pass does not wait, DG3 failure isolation, DG4 bounded chain |
-| Assessment | AG1 efficiency, AG2 constant cost for each candidate, AG3 failure isolation |
+| Discovery | DG1 efficiency, DG2 the second pass does not wait, DG3 failure isolation, DG4 bounded chain, DG5 fewer source rounds |
+| Assessment | AG1 efficiency, AG2 constant cost for each candidate, AG3 failure isolation, AG4 evidence in the first request |
 | Whole review | RG1 efficiency, RG2 time by amount of work |
 
 ## Why the goals have this form
@@ -106,6 +106,21 @@ most about 70% to the time.
 - A lower value needs a shorter second pass or two passes at the same time. Both can
   change the results, so they need a benchmark first.
 
+### DG5: fewer source rounds
+
+At least 75% of the first-pass batches finish in at most 2 requests.
+
+- Today: 33% (674 of 2,016 batches at `effort = high`). 36% use 5 requests.
+- Basis: 77% of the batches ask only for source that the request already has, or that
+  can be predicted: the rest of the file, imported files, definitions, callers and tests
+  ([11-source-requests.md](11-source-requests.md)).
+- Effect on time: the exploration rounds produce 58% of the output tokens of a chain of 5
+  requests.
+- Effect on tokens: 73% of the discovery input tokens are in round 1 and later.
+- The 77% is an upper bound, because the categories come from heuristics.
+- This goal changes what the model receives. It can change quality and needs a benchmark
+  first.
+
 ## Assessment goals
 
 ### AG1: efficiency
@@ -134,6 +149,17 @@ One failed assessment request affects only its own candidate.
 
 - Today: after one assessment request with unknown consumption, every later assessment
   request of the run fails ([4-transport.md](4-transport.md#unknown-consumption-stops-the-stage)).
+
+### AG4: evidence in the first request
+
+At most 20% of the candidates need a second request.
+
+- Today: 38.5%. 7.2% need a third request.
+- Basis: 42% to 79% of the second requests ask only for source that can be predicted
+  ([11-source-requests.md](11-source-requests.md)). Without those, 8% to 22% of the
+  candidates still need a second request.
+- A metric to record, with no target yet: the share of the supplied lines that the final
+  result cites. Today: a median of 6.4%.
 
 ## Goals for the whole review
 
@@ -172,11 +198,12 @@ target is about 1.25 times the ideal, rounded.
 
 ## What the goals do not achieve
 
-With all goals met, the engine is about 2 times slower than other tools for small and
-medium reviews. The cause is in discovery: up to 4 source rounds for each batch, then the
-second pass. DG4 limits this chain but does not remove it. A shorter time needs a shorter
-chain or less output for each request. Each option can change quality and needs a
-benchmark first.
+The targets of RG2 keep the work of today. With them, the engine is about 2 times slower
+than other tools for small and medium reviews. The cause is in discovery: up to 4 source
+rounds for each batch, then the second pass. DG4 limits this chain. DG5 makes it shorter,
+and it is the goal that moves the engine toward the times of other tools. The targets of
+RG2 do not include the effect of DG5. A shorter chain or less output for each request can
+change quality and needs a benchmark first.
 
 The earlier idea of "less than 30 minutes" for the cancelled run was not realistic. Its
 ideal is about 42 to 58 minutes at `effort = high`.
@@ -203,12 +230,14 @@ IDs are from [6-proposals.md](6-proposals.md).
 | DG1: discovery efficiency | D1, R1 |
 | DG2: the second pass does not wait | D1 |
 | DG3: discovery failure isolation | R1, R2 |
-| DG4: bounded chain | D3 (no proposal yet), D2 |
+| DG4: bounded chain | C1, D4, D2 |
+| DG5: fewer source rounds | C1, D4, C2 |
 | AG1: assessment efficiency | A1 (serial groups), B2 |
-| AG2: constant cost | A1 (compact context), A7 |
+| AG2: constant cost | A1 (compact context), A6, A7, C2 |
 | AG3: assessment failure isolation | R1, R2 |
+| AG4: evidence in the first request | C3, C2 |
 | RG1 and RG2: whole review | The proposals above, and B1 |
-| Below the ideal time (less output for each request) | A2, A3, A4, A5, G2 |
+| Below the ideal time (less work or less output) | A2, A3, A4, A5, C4, C5, G2 |
 | Very large reviews | G3 |
 
 ## Limits
@@ -217,5 +246,6 @@ IDs are from [6-proposals.md](6-proposals.md).
 - Ideal times are estimates, because no request time is saved.
 - The ideal of each stage is the coordinator's calculation, not a reported value.
 - DG4 (a) has one run as evidence.
+- The shares of predictable source in DG5 and AG4 are upper bounds from heuristics.
 - Numbers of other tools are mostly vendor claims.
 - No test and no benchmark ran.

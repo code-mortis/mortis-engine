@@ -81,6 +81,10 @@ The purpose of these rules is correct duplicate detection. A later candidate can
 marked `duplicate` only if it sees the earlier candidate. The rules also keep the replay
 order stable for saved runs (`replay_order`, `assessment_dispatch.py:28-43`).
 
+The duplicates are few. In 5,649 assessed candidates, assessment marked 4% as duplicates,
+and `history` and `prior_candidates` were 73.5% of the round-0 input bytes
+([11-source-requests.md](11-source-requests.md)).
+
 ## Dispatch
 
 - `dispatch` (`assessment_dispatch.py:46-136`) is a continuous pool of `concurrency` slots.

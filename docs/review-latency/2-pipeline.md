@@ -59,6 +59,10 @@ A review sends no background request. It only reads the `background` text.
 In the cancelled run, 29 batches used 116 requests: 4 requests for each batch on average,
 in sequence. With `effort = high`, discovery time depends on this chain, not on `concurrency`.
 
+Over 2,016 first-pass batches at `effort = high`, 36% use 5 requests. 39.8% of the tool
+calls read lines that the request already contains, and most of the other calls ask for
+source that can be predicted ([11-source-requests.md](11-source-requests.md)).
+
 ## The three barriers
 
 | Barrier | Code | Why it exists |
