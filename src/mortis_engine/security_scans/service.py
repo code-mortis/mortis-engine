@@ -266,7 +266,7 @@ def history_findings(previous):
     # Set-aside records stay in history, so every later scan checks them again and keeps their redaction rules.
     error = "Previous security finding history is invalid or exceeds 10000 records."
     if (not isinstance(findings, list) or not isinstance(carried, list) or len(findings) > 10000
-            or any(not isinstance(row, dict) or not isinstance(row.get("record"), dict) for row in carried)
+            or len(carried) > 10000 or any(not isinstance(row, dict) or not isinstance(row.get("record"), dict) for row in carried)
             or any(not isinstance(finding, dict) for finding in findings)):
         raise ValueError(error)
     records = json.loads(json.dumps(findings))
@@ -316,6 +316,10 @@ def check_history_finding(old):
         raise ValueError("Previous security finding history contains invalid finding state.")
     analysis = evidence.get("ai_analysis", {})
     if not isinstance(analysis, dict):
+        raise ValueError("Previous security finding history contains invalid AI evidence.")
+    # The code fingerprint of a confirmed scanner finding is a lookup key in later scans.
+    code = old.get("ai_analysis")
+    if isinstance(code, dict) and code.get("fingerprint") is not None and not isinstance(code["fingerprint"], str):
         raise ValueError("Previous security finding history contains invalid AI evidence.")
     for citations in (evidence.get("evidence", []), evidence.get("locations", []), analysis.get("evidence", [])):
         if (not isinstance(citations, list) or any(not isinstance(citation, dict)

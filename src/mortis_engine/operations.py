@@ -192,15 +192,20 @@ def discard_invalid(previous, ids, inherited=()):
     Only `ids` must name a set-aside finding; `inherited` ids from earlier scans are applied silently.
     """
     previous = previous or {}
-    for identity in set(ids) | set(inherited):
-        carried = previous.get("invalid_history")
-        carried = carried if isinstance(carried, list) else []
-        if identity in ids and not any(isinstance(row, dict) and row.get("id") == identity for row in carried):
-            raise ValueError("Discarding requires a set-aside finding ID from the same scan scope.")
-        previous["invalid_history"] = [row for row in carried if not isinstance(row, dict) or row.get("id") != identity]
+    for identity in sorted(set(ids) | set(inherited), key=str):
+        carried, findings = previous.get("invalid_history", []), previous.get("findings", [])
         # Reconciled history can hold a legacy copy of the record in `findings`.
-        if isinstance(previous.get("findings"), list):
-            previous["findings"] = [row for row in previous["findings"]
+        copies = isinstance(findings, list) and any(
+            isinstance(row, dict) and row.get("id") == identity and _invalid(row) for row in findings)
+        listed = isinstance(carried, list) and any(isinstance(row, dict) and row.get("id") == identity for row in carried)
+        if identity in ids and not (listed or copies):
+            raise ValueError(f"Discarding requires a set-aside finding ID from the same scan scope: {identity}")
+        # A malformed list stays as it is, so the scan still rejects the history.
+        if isinstance(carried, list):
+            previous["invalid_history"] = [row for row in carried
+                                           if not isinstance(row, dict) or row.get("id") != identity]
+        if isinstance(findings, list):
+            previous["findings"] = [row for row in findings
                                     if not (isinstance(row, dict) and row.get("id") == identity and _invalid(row))]
 
 

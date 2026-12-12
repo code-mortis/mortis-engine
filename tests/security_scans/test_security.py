@@ -293,6 +293,10 @@ def test_scan_rejects_invalid_previous_before_snapshot(repository, previous):
     {"kind": "secret", "rule_id": "sample"},
     {"kind": "dependency", "rule_id": "CVE-fixture"}, {"kind": "infrastructure"},
     {"path": "../outside.py"}, {"evidence": [{"path": "C:/a.py"}]},
+    {"ai_analysis": {"fingerprint": []}},
+    {"evidence": {"kind": None, "source_sha": "a" * 40, "path": "a.py"}},
+    {"evidence": {"kind": "code", "source_sha": "a" * 40, "path": "a.py", "evidence": [None]}},
+    {"evidence": {"kind": "code", "source_sha": "a" * 40, "path": "a.py"}, "ai_analysis": {"fingerprint": {}}},
 ])
 def test_malformed_previous_finding_fails_its_own_checks(update):
     finding = {"id": "old", "fingerprint": "legacy", "path": "a.py", "title": "Retained issue",
@@ -1563,9 +1567,19 @@ def test_discard_invalid_keeps_valid_findings_with_the_same_id():
                 "invalid_history": [{"id": "leak", "reason": "Invalid", "record": invalid}]}
     operations.discard_invalid(previous, ["leak"])
     assert previous == {"findings": [valid, retained("other")], "invalid_history": []}
-    for prior in (None, {"findings": [invalid]}):
-        with pytest.raises(ValueError, match="requires a set-aside finding ID"):
+    for prior in (None, {"findings": [valid]}):
+        with pytest.raises(ValueError, match="requires a set-aside finding ID from the same scan scope: leak"):
             operations.discard_invalid(prior, ["leak"])
+    # A legacy invalid copy that reconciled history put in `findings` can be discarded too.
+    legacy = {"findings": [valid, invalid]}
+    operations.discard_invalid(legacy, ["leak"])
+    assert legacy == {"findings": [valid], "invalid_history": []}
+    # An inherited discard leaves a malformed list in place, so the scan still rejects the history.
+    malformed = {"findings": [invalid], "invalid_history": "rows"}
+    operations.discard_invalid(malformed, [], inherited={"leak"})
+    assert malformed == {"findings": [], "invalid_history": "rows"}
+    with pytest.raises(ValueError, match="invalid or exceeds 10000"):
+        service.history_findings({"schema_version": "mortis.security/v1", **malformed})
 
 
 def test_scan_command_passes_discarded_ids(repository, monkeypatch):
