@@ -140,7 +140,9 @@ def test_exported_review_is_the_baseline_in_another_history(repo, comparison_rep
                            get_credentials=dict, overrides=overrides)
     finding, = first["findings"]
     assert first["open_findings"] == [{"id": finding["id"], "severity": "high"}]
-    assert first["earlier_open_findings"] == [] and first["fully_covered"] and first["verified_fixes"] == []
+    assert first["earlier_open_findings"] == []
+    assert first["fully_covered"] is True
+    assert first["verified_fixes"] == []
     with History(repo) as history:
         exported = json.loads(json.dumps(history.export_review(first["run_id"])))
     assert exported["triage"] == [] and "summary" not in exported["report"]

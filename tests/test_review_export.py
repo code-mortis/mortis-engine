@@ -40,11 +40,15 @@ def test_export_carries_triage_decisions_into_the_imported_scope(repo, tmp_path,
     with History(repo) as history:
         run = history.begin("review", "main...topic", {"comparison": {"strategy": "full"}, "connection": "x"})
         history.finish(run, REPORT)
+        incomplete = history.begin("review", "main...topic", {})
+        history.finish(incomplete, {"schema_version": "mortis.review/v1", "findings": []})
+        with pytest.raises(ValueError, match="incomplete"):
+            history.export_review(incomplete)
     findings.triage(repo, run_id=run, finding_id="earlier", state="dismissed", version=0, reason="Accepted")
     with History(repo) as history:
         exported = history.export_review(run)
     assert exported["plan"] == {"comparison": {"strategy": "full"}}
-    assert set(exported["report"]) == set(REPORT) - {"summary"}
+    assert exported["report"] == {key: value for key, value in REPORT.items() if key != "summary"}
     assert [(event["finding"], event["state"], event["version"]) for event in exported["triage"]] == [
         ("earlier", "dismissed", 1)]
 
@@ -52,6 +56,7 @@ def test_export_carries_triage_decisions_into_the_imported_scope(repo, tmp_path,
     head = git(repo, "rev-parse", "HEAD")
     with History(repo) as history:
         for broken in ({**exported, "schema_version": "other"}, {**exported, "run_id": "../x"},
+                       {**exported, "report": {**exported["report"], "errors": [float("nan")]}},
                        {**exported, "triage": [{**exported["triage"][0], "state": "fixed"}]},
                        {key: value for key, value in exported.items() if key != "triage"}):
             with pytest.raises(ValueError, match="Unsupported review export"):

@@ -63,7 +63,7 @@ class History:
         if not root.is_absolute():
             raise ValueError("XDG_STATE_HOME must be an absolute path.")
         self.repository = str(git_dir.resolve())
-        self.path = repository
+        self.path = str(Path(repository).resolve())
         identity = hashlib.sha256(os.fsencode(self.repository)).hexdigest()
         directory = Path(repository).resolve()
         worktree = next((p for p in (directory, *directory.parents) if (p / ".git").exists()), git_dir)
@@ -208,9 +208,12 @@ class History:
         """Return a finalized review with the triage decisions of its scope, for import into another history."""
         row = self.row(run_id, "review")
         report = self.report(run_id)
-        retained = {name: report[name] for name in EXPORT_FIELDS}
-        if "affected_callers" in report:
-            retained.update(affected_callers=report["affected_callers"], units=report["units"])
+        try:
+            retained = {name: report[name] for name in EXPORT_FIELDS}
+            if "affected_callers" in report:
+                retained.update(affected_callers=report["affected_callers"], units=report["units"])
+        except KeyError as exc:
+            raise ValueError("This saved review is incomplete and cannot be exported.") from exc
         plan = json.loads(row["plan"])
         triage = [dict(event) for event in self.db.execute(
             "SELECT finding, version, run, previous, state, reason, created FROM triage_events"
@@ -241,14 +244,18 @@ class History:
                              for finding, version, run, previous, state, reason, created in events))
         except (KeyError, TypeError) as exc:
             raise ValueError("Unsupported review export.") from exc
-        if not valid:
-            raise ValueError("Unsupported review export.")
+        try:
+            if not valid:
+                raise ValueError
+            encoded = encode(plan), encode(report)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Unsupported review export.") from exc
         with local_repository(self.path) as (repo, env):
             scope = f"{scope_ref(repo, env, base)}...{scope_ref(repo, env, head)}"
         try:
             with self.db:
                 self.db.execute("INSERT INTO runs VALUES (?, 'review', ?, ?, ?, ?)",
-                                (run_id, scope, started, encode(plan), encode(report)))
+                                (run_id, scope, started, *encoded))
                 self.db.executemany("INSERT INTO triage_events VALUES ('review', ?, ?, ?, ?, ?, ?, ?, ?)",
                                     [(scope, *event) for event in events])
         except sqlite3.IntegrityError as exc:
