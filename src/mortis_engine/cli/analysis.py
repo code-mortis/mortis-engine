@@ -35,7 +35,8 @@ def _run(args):
     overrides = limit_overrides(args)
     settings.apply_overrides({}, overrides, scan=args.command == "scan")
     if args.resume and (getattr(args, "ref", None) or args.effort or getattr(args, "run_id", None)
-                        or getattr(args, "rotations", None) or getattr(args, "concurrency", None) is not None or overrides):
+                        or getattr(args, "rotations", None) or getattr(args, "discarded", None)
+                        or getattr(args, "concurrency", None) is not None or overrides):
         raise ValueError("--resume uses the inputs and options of the saved run.")
     if args.command in {"verify", "summary"} and not (args.run_id or args.resume):
         raise ValueError(f"mortis {args.command} requires --run RUN_ID. Use mortis runs to see the available IDs.")
@@ -45,7 +46,7 @@ def _run(args):
             get_credentials=lambda: config.credentials(profile), profile=name, ref=getattr(args, "ref", None) or "HEAD",
             finding_run=getattr(args, "run_id", None), resume=args.resume, effort=args.effort,
             rotations=getattr(args, "rotations", ()), concurrency=getattr(args, "concurrency", None), progress=progress,
-            overrides=overrides)
+            overrides=overrides, discarded=getattr(args, "discarded", ()))
     # Print first so an export failure cannot hide the saved result; export even when printing fails.
     try:
         if args.format == "json":
@@ -115,6 +116,8 @@ def add_parser(commands):
             output_options(parser)
             parser.add_argument("--acknowledge-rotation", metavar="FINDING_ID", dest="rotations", action="append",
                                 default=[], help="Record that this retained secret has been rotated or revoked")
+            parser.add_argument("--discard-invalid", metavar="FINDING_ID", dest="discarded", action="append",
+                                default=[], help="Remove this set-aside earlier finding from the scan history")
         if command != "summary":
             parser.add_argument("--ref", help="Local branch, tag or commit (default: HEAD)")
         if command in {"summary", "verify"}:

@@ -202,8 +202,8 @@ class History:
         if row["kind"] == "scan":
             from .security_scans.service import secret_rules
 
-            evidence = {key: report[key] for key in ("schema_version", "repository", "status", "findings", "verifications")
-                        if key in report}
+            evidence = {key: report[key] for key in ("schema_version", "repository", "status", "findings", "verifications",
+                                                     "invalid_history") if key in report}
             try:
                 redaction = secret_rules(report)
             except ValueError as exc:

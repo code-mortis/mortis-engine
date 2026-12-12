@@ -73,6 +73,19 @@ def test_triage_validation_and_stale_version(repo):
         findings.triage(repo, **kwargs)
 
 
+def test_triage_rejects_a_finding_missing_from_the_current_scan_history(repo):
+    older, _ = save(repo, kind="scan", finding="leak", state="open")
+    with History(repo) as history:
+        # The newer scan set the finding aside, so the current history no longer has it.
+        newer = history.begin("scan", "main", {"scan_history_through": history.scan_history_cutoff()})
+        history.finish(newer, {"schema_version": "mortis.security/v1", "status": "partial", "findings": [],
+                               "invalid_history": [{"id": "leak", "reason": "Invalid", "record": {"id": "leak"}}]})
+    with pytest.raises(ValueError, match="not in the current history"):
+        findings.triage(repo, run_id=older, finding_id="leak", state="false_positive", version=0, reason="Reason")
+    with History(repo) as history:
+        assert history.db.execute("SELECT COUNT(*) FROM triage_events").fetchone()[0] == 0
+
+
 def test_retained_review_evidence_status_survives_decisions(repo):
     run, _ = save(repo)
     with History(repo) as history:

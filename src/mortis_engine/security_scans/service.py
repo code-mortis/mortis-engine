@@ -27,6 +27,28 @@ from .inference import ask
 from .policy import MAX_SCANNER_RULE_ID_CHARS, MAX_SCANNER_RULES, SCAN_POLICY
 from .scanner import identity_key, trivy
 
+# Codes of the report's `problem_details`, one per source of a `problems` entry.
+PROBLEM_INVALID_HISTORY = "invalid_history"
+PROBLEM_SNAPSHOT = "snapshot"
+PROBLEM_SCANNER = "scanner"
+PROBLEM_SCANNER_CHECK_MISSING = "scanner_check_missing"
+PROBLEM_ANALYSIS_INCOMPLETE = "analysis_incomplete"
+PROBLEM_ASSESSMENT_INCOMPLETE = "assessment_incomplete"
+PROBLEM_ASSESSMENT_UNCERTAIN = "assessment_uncertain"
+PROBLEM_VERIFICATION_UNCERTAIN = "verification_uncertain"
+PROBLEM_NO_TARGETS = "no_targets"
+PROBLEM_GRADE_UNKNOWN = "grade_unknown"
+GRADE_UNKNOWN_MESSAGE = "Unresolved findings have unknown severity; a security grade cannot be established."
+SECRET_METADATA_MESSAGE = "Historical secret metadata is invalid; source cannot be safely redacted."
+
+
+class HistoryError(ValueError):
+    """Saved history that cannot be used safely; `finding_id` names the record when it has a string id."""
+
+    def __init__(self, message, finding_id=None):
+        super().__init__(message)
+        self.finding_id = finding_id
+
 
 class ScanOptions(RunLimits):
     concurrency: int = Field(default=4, ge=1, le=8, strict=True)
@@ -240,10 +262,23 @@ def history_findings(previous):
     if not isinstance(previous, dict) or previous.get("schema_version") != "mortis.security/v1":
         raise ValueError("Previous security history must be a Mortis security report.")
     findings = previous.get("findings", [])
-    if (not isinstance(findings, list) or len(findings) > 10000
+    carried = previous.get("invalid_history", [])
+    # Set-aside records stay in history, so every later scan checks them again and keeps their redaction rules.
+    error = "Previous security finding history is invalid or exceeds 10000 records."
+    if (not isinstance(findings, list) or not isinstance(carried, list) or len(findings) > 10000
+            or any(not isinstance(row, dict) or not isinstance(row.get("record"), dict) for row in carried)
             or any(not isinstance(finding, dict) for finding in findings)):
-        raise ValueError("Previous security finding history is invalid or exceeds 10000 records.")
-    return json.loads(json.dumps(findings))
+        raise ValueError(error)
+    records = json.loads(json.dumps(findings))
+    # Reconciled history can also return a set-aside record in `findings`; one copy keeps the list from growing.
+    seen = {json.dumps(finding, sort_keys=True) for finding in records}
+    for row in json.loads(json.dumps(carried)):
+        if (key := json.dumps(row["record"], sort_keys=True)) not in seen:
+            seen.add(key)
+            records.append(row["record"])
+    if len(records) > 10000:
+        raise ValueError(error)
+    return records
 
 
 def secret_rules(report):
@@ -254,9 +289,47 @@ def secret_rules(report):
             name, size, identity = evidence.get("rule_id"), evidence.get("match_bytes"), evidence.get("identity")
             if (not isinstance(name, str) or type(size) is not int or size <= 0
                     or not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{64}", identity)):
-                raise ValueError("Historical secret metadata is invalid; source cannot be safely redacted.")
+                raise HistoryError(SECRET_METADATA_MESSAGE,
+                                   finding["id"] if isinstance(finding.get("id"), str) else None)
             rules.append({key: evidence[key] for key in ("rule_id", "match_bytes", "identity")})
     return rules
+
+
+def check_history_finding(old):
+    """Raise ValueError when one earlier finding cannot be used as history."""
+    if any(not isinstance(old.get(key), str) or not old[key].strip()
+           for key in ("id", "fingerprint", "path", "title", "severity")):
+        raise ValueError("Previous security finding history contains invalid identity or report fields.")
+    evidence = finding_evidence(old)
+    kind = evidence.get("kind")
+    if (not isinstance(kind, str) or kind not in {"code", "secret", "dependency", "infrastructure"}
+            or not isinstance(evidence.get("source_sha"), str) or not evidence["source_sha"]):
+        raise ValueError("Previous security finding history contains invalid source evidence.")
+    engine.relative_path(old["path"])
+    engine.relative_path(evidence.get("path"))
+    if (old.get("state", "open") not in ("open", "resolved", "false_positive", "accepted_risk")
+            or type(old.get("version", 0)) is not int or old.get("version", 0) < 0
+            or old.get("rotation") is not None and not isinstance(old["rotation"], dict)
+            or not isinstance(old.get("fix_verification", {}), dict)
+            or not isinstance(evidence.get("sources", []), list)
+            or any(not isinstance(value, str) for value in evidence.get("sources", []))):
+        raise ValueError("Previous security finding history contains invalid finding state.")
+    analysis = evidence.get("ai_analysis", {})
+    if not isinstance(analysis, dict):
+        raise ValueError("Previous security finding history contains invalid AI evidence.")
+    for citations in (evidence.get("evidence", []), evidence.get("locations", []), analysis.get("evidence", [])):
+        if (not isinstance(citations, list) or any(not isinstance(citation, dict)
+                or not isinstance(citation.get("path"), str)
+                or not isinstance(citation.get("quote", ""), str) for citation in citations)):
+            raise ValueError("Previous security finding history contains invalid citations.")
+        for citation in citations:
+            engine.relative_path(citation["path"])
+    required = ({"secret": ("rule_id", "identity"), "dependency": ("rule_id", "package", "installed_version"),
+                 "infrastructure": ("rule_id",)}).get(kind, ())
+    if (any(not isinstance(evidence.get(key), str) for key in required)
+            or kind == "secret" and (type(evidence.get("match_offset")) is not int or evidence["match_offset"] < 0)
+            or kind == "dependency" and not isinstance(evidence.get("fixed_version", ""), str)):
+        raise ValueError("Previous security finding history contains incomplete scanner evidence.")
 
 
 def scanner_hints(item, findings):
@@ -337,6 +410,16 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
     `{"stage": "analysis" | "assessment" | "verification", ...}` with the unit, the candidate row and its
     finding, or the finding id and its verdict. `history_for(proposal, history, item)` selects the earlier
     findings that the assessment of a proposal sees, when the host has its own history policy.
+
+    `problem_details` has one `{"code", "message"}` item for each `problems` entry, in the same order, and
+    `message` equals that entry (an object `{"path", "reason"}` for `snapshot`, text otherwise). The codes are the `PROBLEM_*` constants: `invalid_history` (an earlier
+    finding was set aside), `snapshot`, `scanner` (Trivy problems or failure), `scanner_check_missing`,
+    `analysis_incomplete`, `assessment_incomplete`, `assessment_uncertain`, `verification_uncertain`,
+    `no_targets` and `grade_unknown`. An earlier finding that fails its own checks is not used, changed or
+    reported in `findings`; `invalid_history` lists `{"id", "reason", "record"}` for each one and makes the
+    scan partial. `record` keeps the set-aside record, so a later scan that reads this report as `previous`
+    sets it aside again and keeps its redaction rule. Invalid secret metadata anywhere in `previous`,
+    including `invalid_history` records, raises `HistoryError` before any source is read.
     """
     cancelled, notify = stopped, on_unit or (lambda value: None)
     advisory_lookup = advisory_lookup or advisories.dependency_advisory
@@ -363,43 +446,27 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
     previous_findings = history_findings(previous)
     if previous and previous.get("repository", repository_name) != repository_name:
         raise ValueError("Security history belongs to a different local repository.")
+    findings, assessments, verifications, problems, problem_details = [], [], [], [], []
+
+    def problem(code, message):
+        problems.append(message)
+        problem_details.append({"code": code, "message": message})
+
+    valid_findings, invalid_history = [], []
     for old in previous_findings:
-        if any(not isinstance(old.get(key), str) or not old[key].strip()
-               for key in ("id", "fingerprint", "path", "title", "severity")):
-            raise ValueError("Previous security finding history contains invalid identity or report fields.")
-        evidence = finding_evidence(old)
-        kind = evidence.get("kind")
-        if (not isinstance(kind, str) or kind not in {"code", "secret", "dependency", "infrastructure"}
-                or not isinstance(evidence.get("source_sha"), str) or not evidence["source_sha"]):
-            raise ValueError("Previous security finding history contains invalid source evidence.")
-        engine.relative_path(old["path"])
-        engine.relative_path(evidence.get("path"))
-        if (old.get("state", "open") not in ("open", "resolved", "false_positive", "accepted_risk")
-                or type(old.get("version", 0)) is not int or old.get("version", 0) < 0
-                or old.get("rotation") is not None and not isinstance(old["rotation"], dict)
-                or not isinstance(old.get("fix_verification", {}), dict)
-                or not isinstance(evidence.get("sources", []), list)
-                or any(not isinstance(value, str) for value in evidence.get("sources", []))):
-            raise ValueError("Previous security finding history contains invalid finding state.")
-        analysis = evidence.get("ai_analysis", {})
-        if not isinstance(analysis, dict):
-            raise ValueError("Previous security finding history contains invalid AI evidence.")
-        for citations in (evidence.get("evidence", []), evidence.get("locations", []), analysis.get("evidence", [])):
-            if (not isinstance(citations, list) or any(not isinstance(citation, dict)
-                    or not isinstance(citation.get("path"), str)
-                    or not isinstance(citation.get("quote", ""), str) for citation in citations)):
-                raise ValueError("Previous security finding history contains invalid citations.")
-            for citation in citations:
-                engine.relative_path(citation["path"])
-        required = ({"secret": ("rule_id", "identity"), "dependency": ("rule_id", "package", "installed_version"),
-                     "infrastructure": ("rule_id",)}).get(kind, ())
-        if (any(not isinstance(evidence.get(key), str) for key in required)
-                or kind == "secret" and (type(evidence.get("match_offset")) is not int or evidence["match_offset"] < 0)
-                or kind == "dependency" and not isinstance(evidence.get("fixed_version", ""), str)):
-            raise ValueError("Previous security finding history contains incomplete scanner evidence.")
+        try:
+            check_history_finding(old)
+        except ValueError as exc:
+            identity = old["id"] if isinstance(old.get("id"), str) else None
+            invalid_history.append({"id": identity, "reason": str(exc), "record": old})
+            problem(PROBLEM_INVALID_HISTORY, f"Previous security finding {identity} was set aside: {exc}"
+                    if identity is not None else f"A previous security finding was set aside: {exc}")
+            continue
+        valid_findings.append(old)
+    # Redaction rules come from every record, including set-aside ones; invalid metadata stops the scan.
     previous_rules = secret_rules(previous)
+    previous_findings = valid_findings
     stages = {name: {"status": "pending"} for name in ("snapshot", "trivy", "analysis", "assessment", "verification", "report")}
-    findings, assessments, verifications, problems = [], [], [], []
     candidate_rows = []
     units, observed = [], set()
     progress({"phase": "snapshot"})
@@ -418,7 +485,8 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
             if file_policy.excluded(path, policy):
                 entry["code"] = False
         stages["snapshot"] = {"status": "completed", "files": len(item.inventory)}
-        problems.extend(item.problems)
+        for value in item.problems:
+            problem(PROBLEM_SNAPSHOT, value)
         selected_scanner = scanner or trivy
         progress({"phase": "trivy"})
         try:
@@ -429,23 +497,33 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         except Cancelled:
             raise
         except Exception as exc:
+            # The scan ends here, so its secret rules can be complete before the saved history is redacted.
+            item.secret_rules.extend(previous_rules)
+            invalid_history = engine.redacted_context(item, invalid_history)
             stages["trivy"] = {"status": "failed", "error": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
             for stage in ("analysis", "assessment", "verification"):
                 stages[stage] = {"status": "skipped"}
             stages["report"] = {"status": "completed"}
             progress({"phase": "report"})
+            failure = "Trivy did not complete security checks; AI analysis was withheld."
+            invalid_details = [row for row in problem_details if row["code"] == PROBLEM_INVALID_HISTORY]
             return {"schema_version": "mortis.security/v1", "repository": repository_name, "commit": sha, "ref": ref,
                 "status": "failed", "grade": None, "rating_policy": "highest-unresolved-severity/v1",
                 "findings": [{**old, "outcome": "not_observed"} for old in previous_findings],
                 "assessments": [], "verifications": [], "stages": stages,
-                "problems": ["Trivy did not complete security checks; AI analysis was withheld."],
+                "problems": [failure, *(row["message"] for row in invalid_details)],
+                "problem_details": [{"code": PROBLEM_SCANNER, "message": failure}, *invalid_details],
+                "invalid_history": invalid_history,
                 "coverage": {"inventory": item.inventory, "excluded": item.excluded, "units": [],
                              "selected_files": sum(row["code"] for row in item.inventory.values()), "completed_files": 0},
                 "scanner": {}, "generated_at": datetime.now(UTC).isoformat()}
-        problems.extend(result["problems"])
+        for value in result["problems"]:
+            problem(PROBLEM_SCANNER, value)
         stages["trivy"] = {"status": "partial" if result["problems"] else "completed", "metadata": result.get("metadata", {})}
         # Restore retained secret identities before preparing any model context.
         item.secret_rules.extend(previous_rules)
+        # A set-aside record that cannot be reported safely stops the scan before any model request.
+        invalid_history = engine.redacted_context(item, invalid_history)
         previous_ids = {old["id"]: old for old in previous_findings}
         by_fingerprint = {old.get("fingerprint"): old for old in previous_findings}
         # A scanner finding that a code observation confirmed keeps the code fingerprint in `ai_analysis`.
@@ -454,8 +532,9 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         hints, scanner_rows, changed_paths = scan_inputs(item, result["findings"], session, scan_policy)
         if changed_paths:
             stages["trivy"]["status"] = "partial"
-            problems.extend(f"Trivy no longer reports a check used by this scan's pinned analysis for {path}."
-                            for path in sorted(changed_paths))
+            for path in sorted(changed_paths):
+                problem(PROBLEM_SCANNER_CHECK_MISSING,
+                        f"Trivy no longer reports a check used by this scan's pinned analysis for {path}.")
         for finding in scanner_rows:
             old = by_fingerprint.get(finding["fingerprint"])
             observation = observe(finding, old)
@@ -509,12 +588,12 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
                 retain(proposals, context_paths)
                 units.append({"task": "analysis:" + path, "status": "completed" if complete else "failed"})
                 if not complete:
-                    problems.append(f"Security analysis incomplete for {path}: required source remains unavailable.")
+                    problem(PROBLEM_ANALYSIS_INCOMPLETE, f"Security analysis incomplete for {path}: required source remains unavailable.")
             except Cancelled:
                 raise
             except Exception as exc:
                 units.append({"task": "analysis:" + path, "status": "failed"})
-                problems.append(f"Security analysis incomplete for {path}: {item.redact(str(exc))[:1000]}")
+                problem(PROBLEM_ANALYSIS_INCOMPLETE, f"Security analysis incomplete for {path}: {item.redact(str(exc))[:1000]}")
             finally:
                 track(row, False)
             notify({"stage": "analysis", "unit": units[-1], "path": path,
@@ -643,11 +722,12 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
         for row in candidate_rows:
             units.append({"task": f"assessment:{row['position']}", "status": row["status"]})
             if row["status"] == "failed":
-                problems.append(f"Security assessment incomplete: {row['error']}")
+                problem(PROBLEM_ASSESSMENT_INCOMPLETE, f"Security assessment incomplete: {row['error']}")
                 continue
             assessments.append({"proposal": row["snapshot"], "result": row["result"]})
             if row["result"]["verdict"] == "uncertain":
-                problems.append(f"Proposed security finding requires further verification: {row['snapshot']['title']}")
+                problem(PROBLEM_ASSESSMENT_UNCERTAIN,
+                        f"Proposed security finding requires further verification: {row['snapshot']['title']}")
         stages["assessment"] = {"status": "completed" if all(row["status"] == "completed" for row in candidate_rows)
                                and not any(a["result"]["verdict"] == "uncertain" for a in assessments) else "partial",
                                "total": len(candidates), "completed": len(assessments)}
@@ -721,16 +801,16 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
             verdict = verified[index]
             verifications.append({"finding_id": old["id"], **verdict})
             if verdict["verdict"] == "uncertain":
-                problems.append(f"Fix verification remains uncertain for {old['title']}.")
+                problem(PROBLEM_VERIFICATION_UNCERTAIN, f"Fix verification remains uncertain for {old['title']}.")
             findings.append({**old, "fix_verification": verdict, "outcome": {
                 "fixed": "fixed", "still_present": "present", "uncertain": "not_observed"}[verdict["verdict"]]})
         if not code_paths and not result["targets"] and not result.get("dependency_targets"):
-            problems.append("No supported security analysis targets were available.")
+            problem(PROBLEM_NO_TARGETS, "No supported security analysis targets were available.")
         rating = grade_for(row["severity"] for row in findings
             if row.get("state", "open") in {"open", "accepted_risk"}
             and not (not problems and row.get("fix_verification", {}).get("verdict") == "fixed"))
         if rating is None:
-            problems.append("Unresolved findings have unknown severity; a security grade cannot be established.")
+            problem(PROBLEM_GRADE_UNKNOWN, GRADE_UNKNOWN_MESSAGE)
         # Complete source/scanner coverage is required before changing retained resolution state.
         if not problems:
             for finding in findings:
@@ -750,6 +830,7 @@ async def scan(repository, *, ref="HEAD", session, options=None, previous=None, 
             "rating_policy": "highest-unresolved-severity/v1", "findings": findings, "assessments": assessments,
             "candidates": sorted(candidate_rows, key=lambda row: row["position"]),
             "verifications": verifications, "stages": stages, "problems": problems,
+            "problem_details": problem_details, "invalid_history": invalid_history,
             "coverage": {"inventory": item.inventory, "excluded": item.excluded, "units": units,
                          "selected_files": len(code_paths), "completed_files": completed},
             "scanner": result.get("metadata", {}), "generated_at": datetime.now(UTC).isoformat()}

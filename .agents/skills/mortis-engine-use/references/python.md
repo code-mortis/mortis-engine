@@ -77,7 +77,7 @@ For diff questions or a branch description, use the
 `mortis_engine.operations.run` accepts `kind="scan"`, `"verify"`, `"summary"` or
 `"background"`, plus the same selected `connection`, lazy `get_credentials` and
 `profile`. `ref` defaults to `"HEAD"`. Verification and summary take
-`finding_run=REVIEW_RUN_ID`; scans accept `rotations` and `concurrency`. These
+`finding_run=REVIEW_RUN_ID`; scans accept `rotations`, `discarded` and `concurrency`. These
 are synchronous entry points; do not call them directly inside an already
 running asyncio loop. Verification checks the original and current paths for
 saved findings. Standalone verification uses the review concurrency configured

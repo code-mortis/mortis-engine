@@ -81,7 +81,9 @@ def test_stage_budget_and_repair_need_known_tokens(monkeypatch):
 
 
 def test_secret_rotation_checks_retained_finding_before_acknowledging():
-    report = {"findings": [{"id": "old", "kind": "secret", "identity": "digest"}]}
+    report = {"findings": [{"id": "old", "fingerprint": "fp", "path": "a.py", "title": "Secret", "severity": "high",
+                            "kind": "secret", "source_sha": "a" * 40, "rule_id": "token", "identity": "digest",
+                            "match_offset": 0}]}
     operations.acknowledge_rotations(report, ["old"])
     assert report["findings"][0]["rotation"] == {"identity": "digest"}
     with pytest.raises(ValueError, match="retained secret"):

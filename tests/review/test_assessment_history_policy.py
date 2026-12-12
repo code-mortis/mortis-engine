@@ -116,3 +116,20 @@ def test_resume_keeps_the_saved_assessment_history_policy(repo, tmp_path_factory
         service.review_local(repo, connection=CONNECTION, get_credentials=dict, resume=run_id)
     assert seen == [assessment.HISTORY_CONTEXT_POLICY,
                     assessment.HISTORY_CONTEXT_POLICY if saved_policy == "current" else None]
+
+
+def test_related_history_reports_connected_keys_without_changing_its_result():
+    head = "a" * 40
+    snapshot = {"path": "app.py", "existing_code": "run()", "source_sha": head}
+    previous = {"findings": [
+        {"id": "f1", "sha": head, "fingerprint": "x", "snapshot": {"path": "lib.py", "existing_code": "run()"},
+         "assessment": {"evidence": [{"path": "util.py", "quote": "helper()"}]}},
+        {"id": "f2", "sha": head, "fingerprint": "y", "snapshot": {"path": "other.py"}}],
+        "prior_candidates": []}
+    plain = assessment.related_history(None, None, head, snapshot, previous, lambda: False)
+    keys = {("path", "seed")}
+    assert assessment.related_history(None, None, head, snapshot, previous, lambda: False,
+                                      connected_keys=keys) == plain
+    assert [item["id"] for item in plain[0]] == ["f1"]
+    assert keys == {("path", "seed"), ("path", "app.py"), ("path", "lib.py"), ("path", "util.py"),
+                    ("anchor", "run()"), ("anchor", "helper()")}

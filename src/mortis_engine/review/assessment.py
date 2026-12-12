@@ -183,7 +183,7 @@ def supplied_history(supplied):
             "prior_candidates": [item for item in supplied.get("prior_candidates", []) if not repeated(item)]}
 
 
-def related_history(repo, env, head, snapshot, previous, stopped, renamed=None):
+def related_history(repo, env, head, snapshot, previous, stopped, renamed=None, *, connected_keys=None):
     if renamed is None:
         renamed = {}
 
@@ -229,6 +229,8 @@ def related_history(repo, env, head, snapshot, previous, stopped, renamed=None):
         if expanded == connected:
             break
         connected = expanded
+    if connected_keys is not None:
+        connected_keys.update(connected)
     related = [item for kind, item, group in entries if kind == "finding" and connected & group]
     related.sort(key=lambda item: item["fingerprint"] != fingerprint(snapshot))
     prior_candidates = [item for kind, item, group in entries if kind == "candidate" and connected & group]

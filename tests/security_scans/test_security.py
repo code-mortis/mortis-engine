@@ -292,22 +292,24 @@ def test_scan_rejects_invalid_previous_before_snapshot(repository, previous):
     {"state": "false_positive", "fix_verification": "fixed"},
     {"kind": "secret", "rule_id": "sample"},
     {"kind": "dependency", "rule_id": "CVE-fixture"}, {"kind": "infrastructure"},
+    {"path": "../outside.py"}, {"evidence": [{"path": "C:/a.py"}]},
 ])
-def test_scan_rejects_malformed_previous_finding_before_dispatch(repository, update):
+def test_malformed_previous_finding_fails_its_own_checks(update):
     finding = {"id": "old", "fingerprint": "legacy", "path": "a.py", "title": "Retained issue",
                "severity": "high", "kind": "code", "source_sha": "a" * 40, "evidence": []}
-    session, progress = EmptySession(), []
-    with pytest.raises(ValueError, match="history"):
-        asyncio.run(service.scan(repository, session=session, scanner=scan_result,
-            previous={"schema_version": "mortis.security/v1", "findings": [{**finding, **update}]},
-            progress=progress.append))
-    assert session.calls == [] and progress == []
+    service.check_history_finding(finding)
+    with pytest.raises(ValueError):
+        service.check_history_finding({**finding, **update})
 
 
-def test_scan_rejects_previous_finding_missing_identity(repository):
-    with pytest.raises(ValueError, match="history"):
-        asyncio.run(service.scan(repository, session=EmptySession(), scanner=scan_result,
-            previous={"schema_version": "mortis.security/v1", "findings": [{}]}))
+def test_scan_sets_aside_previous_finding_missing_identity(repository):
+    report = asyncio.run(service.scan(repository, session=EmptySession(), scanner=scan_result,
+        previous={"schema_version": "mortis.security/v1", "findings": [{}]}))
+    reason = "Previous security finding history contains invalid identity or report fields."
+    assert report["invalid_history"] == [{"id": None, "reason": reason, "record": {}}]
+    assert report["problems"] == [f"A previous security finding was set aside: {reason}"]
+    assert report["problem_details"] == [{"code": service.PROBLEM_INVALID_HISTORY, "message": report["problems"][0]}]
+    assert report["findings"] == [] and report["status"] == "partial" and report["grade"] is None
 
 
 def test_secret_rules_preserves_sparse_non_secret_history_and_nested_evidence():
@@ -1254,3 +1256,384 @@ def test_an_unusable_repository_path_is_escaped_in_the_report(repository):
     paths += [problem["path"] for problem in report["problems"] if isinstance(problem, dict)]
     assert all(path.isprintable() for path in paths)
     assert {"node_modules/\\x1b[2Jevil.js", "ok\\x07.py", "del\\x7f.py"} <= set(paths)
+
+
+def assert_problem_details(report):
+    assert [row["message"] for row in report["problem_details"]] == report["problems"]
+
+
+def retained(finding_id, **fields):
+    return {"id": finding_id, "fingerprint": "fp-" + finding_id, "path": "a.py", "title": "Retained " + finding_id,
+            "severity": "high", "kind": "infrastructure", "rule_id": "config", "source_sha": "a" * 40, **fields}
+
+
+def test_scan_sets_aside_one_invalid_previous_finding_and_continues(repository, monkeypatch):
+    marker = "UNIQUE-SET-ASIDE-MARKER"
+    invalid = {**retained("bad"), "kind": "code", "explanation": marker,
+               "evidence": [{"path": "a.py", "quote": ["not text"]}]}
+    previous = {"schema_version": "mortis.security/v1", "findings": [invalid, retained("good")]}
+    checked = []
+
+    def still_present(item, old, result, **kwargs):
+        checked.append(old["id"])
+        return {"verdict": "still_present", "explanation": "Still present"}
+
+    monkeypatch.setattr(service, "deterministic_fix", still_present)
+    session = EmptySession()
+    report = asyncio.run(service.scan(repository, session=session, scanner=scan_result, previous=previous))
+    reason = "Previous security finding history contains invalid citations."
+    assert report["invalid_history"] == [{"id": "bad", "reason": reason, "record": invalid}]
+    assert report["problems"][0] == f"Previous security finding bad was set aside: {reason}"
+    assert report["problem_details"][0]["code"] == service.PROBLEM_INVALID_HISTORY
+    assert_problem_details(report)
+    assert report["status"] == "partial" and report["grade"] is None
+    assert [row["id"] for row in report["findings"]] == ["good"] and checked == ["good"]
+    assert [row["finding_id"] for row in report["verifications"]] == ["good"]
+    assert session.calls and marker not in json.dumps(session.calls, default=str)
+    assert not any("bad" in key for _, key, _ in session.calls)
+
+    # A report with the new fields is accepted as history, and the carried record is set aside again.
+    again = asyncio.run(service.scan(repository, session=EmptySession(), scanner=scan_result, previous=report))
+    assert again["invalid_history"] == report["invalid_history"] and again["status"] == "partial"
+    assert [row["id"] for row in again["findings"]] == ["good"]
+
+
+def test_trivy_failure_keeps_problem_details_and_set_aside_history(repository):
+    def failing(item, timeout, stopped):
+        raise ValueError("Trivy failed")
+
+    previous = {"schema_version": "mortis.security/v1", "findings": [retained("bad", path="C:/a.py"), retained("good")]}
+    report = asyncio.run(service.scan(repository, session=EmptySession(), scanner=failing, previous=previous))
+    assert report["status"] == "failed"
+    assert [row["code"] for row in report["problem_details"]] == [service.PROBLEM_SCANNER, service.PROBLEM_INVALID_HISTORY]
+    assert report["problems"][0] == "Trivy did not complete security checks; AI analysis was withheld."
+    assert_problem_details(report)
+    assert report["invalid_history"] == [{"id": "bad", "reason": "Security evidence contains an invalid repository path.",
+                                          "record": previous["findings"][0]}]
+    assert [row["id"] for row in report["findings"]] == ["good"]
+
+
+def test_problem_details_code_snapshot_scanner_and_grade_problems(repository, monkeypatch):
+    commit(repository, {"ok\x07.py": "y = 1\n"})
+
+    def warning(item, timeout, stopped):
+        return {**scan_result(item, timeout, stopped), "problems": ["Trivy reported a warning."]}
+
+    monkeypatch.setattr(service, "deterministic_fix", lambda *args, **kwargs: {"verdict": "still_present"})
+    previous = {"schema_version": "mortis.security/v1", "findings": [retained("old", severity="unknown")]}
+    report = asyncio.run(service.scan(repository, session=EmptySession(), scanner=warning, previous=previous))
+    codes = [row["code"] for row in report["problem_details"]]
+    assert codes[0] == service.PROBLEM_SNAPSHOT and isinstance(report["problems"][0], dict)
+    assert codes[1:] == [service.PROBLEM_SCANNER, service.PROBLEM_GRADE_UNKNOWN]
+    assert report["problems"][1:] == ["Trivy reported a warning.", service.GRADE_UNKNOWN_MESSAGE]
+    assert_problem_details(report)
+    assert report["invalid_history"] == []
+
+
+def test_invalid_secret_metadata_stops_the_scan_before_any_source_use(repository):
+    secret = retained("leak", kind="secret", path="../outside", identity="a" * 64, match_offset=0, match_bytes=0)
+    previous = {"schema_version": "mortis.security/v1", "findings": [secret]}
+    session, progress, scanned = EmptySession(), [], []
+
+    def scanner_called(item, timeout, stopped):
+        scanned.append(True)
+        return scan_result(item, timeout, stopped)
+
+    with pytest.raises(service.HistoryError, match="Historical secret metadata is invalid") as error:
+        asyncio.run(service.scan(repository, session=session, scanner=scanner_called, previous=previous,
+                                 progress=progress.append))
+    assert error.value.finding_id == "leak" and str(error.value) == service.SECRET_METADATA_MESSAGE
+    assert session.calls == [] and progress == [] and scanned == []
+    nested = {"id": 7, "evidence": {"kind": "secret", "rule_id": "token", "match_bytes": 8, "identity": "bad"}}
+    with pytest.raises(service.HistoryError) as error:
+        service.secret_rules({"schema_version": "mortis.security/v1", "findings": [nested]})
+    assert error.value.finding_id is None and isinstance(error.value, ValueError)
+
+
+def test_set_aside_secret_with_valid_metadata_still_redacts_source(repository):
+    raw = "plainvalue-marker-1234"
+    commit(repository, {"config.py": f"setting = '{raw}'\n"})
+    plain = EmptySession()
+    asyncio.run(service.scan(repository, session=plain, scanner=scan_result))
+    assert raw in json.dumps(plain.calls, default=str)
+
+    key = scanner.identity_key()
+    secret = retained("leak", kind="secret", path="../outside", rule_id="token", match_offset=0,
+                      match_bytes=len(raw), identity=engine.secure_digest("token\0" + raw, key))
+    session = EmptySession()
+    report = asyncio.run(service.scan(repository, session=session, scanner=scan_result,
+                                      previous={"schema_version": "mortis.security/v1", "findings": [secret]}))
+    assert [row["id"] for row in report["invalid_history"]] == ["leak"] and report["findings"] == []
+    assert session.calls and raw not in json.dumps(session.calls, default=str)
+    assert raw not in json.dumps(report)
+    # The next scan reads the record only from `invalid_history` and still uses its redaction rule.
+    later = EmptySession()
+    carried = asyncio.run(service.scan(repository, session=later, scanner=scan_result, previous=report))
+    assert carried["invalid_history"] == report["invalid_history"] and carried["findings"] == []
+    assert later.calls and raw not in json.dumps(later.calls, default=str)
+    assert "setting = " in json.dumps(later.calls, default=str)
+
+
+def test_operations_grade_problem_has_a_matching_detail(repository, monkeypatch, tmp_path):
+    from mortis_engine import operations
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    async def scan(*args, **kwargs):
+        return {"schema_version": "mortis.security/v1", "status": "completed", "grade": "A", "problems": [],
+                "problem_details": [], "invalid_history": [],
+                "findings": [{"id": "risk", "severity": "unknown", "state": "open", "outcome": "present"}],
+                "coverage": {"selected_files": 1, "completed_files": 1}, "stages": {"report": {"status": "completed"}}}
+
+    monkeypatch.setattr(operations.security, "scan", scan)
+    connection = {"kind": "api", "provider": "test", "protocol": "openai", "model": "fixture",
+                  "base_url": "https://example.com/v1", "options": {}}
+    result = operations.run(repository, kind="scan", connection=connection, get_credentials=lambda: {})
+    assert result["status"] == "partial" and result["problems"] == [service.GRADE_UNKNOWN_MESSAGE]
+    assert result["problem_details"] == [{"code": service.PROBLEM_GRADE_UNKNOWN, "message": service.GRADE_UNKNOWN_MESSAGE}]
+
+
+def test_history_findings_reads_carried_records_once_and_rejects_malformed_ones():
+    record = retained("bad", path="dir\\a.py")
+    report = {"schema_version": "mortis.security/v1", "findings": [record],
+              "invalid_history": [{"id": "bad", "reason": "Invalid", "record": record},
+                                  {"id": "other", "reason": "Invalid", "record": retained("other", title="")}]}
+    assert service.history_findings(report) == [record, retained("other", title="")]
+    for carried in ({}, "rows", [None], [{"id": "bad"}], [{"record": []}],
+                    [{"record": {"n": number}} for number in range(10001)]):
+        with pytest.raises(ValueError, match="Previous security finding history is invalid"):
+            service.history_findings({"schema_version": "mortis.security/v1", "invalid_history": carried})
+    secret = retained("leak", kind="secret", match_bytes=0, identity="a" * 64)
+    with pytest.raises(service.HistoryError) as error:
+        service.secret_rules({"schema_version": "mortis.security/v1", "findings": [],
+                              "invalid_history": [{"id": "leak", "reason": "Invalid", "record": secret}]})
+    assert error.value.finding_id == "leak"
+    # Copies are removed before the limit applies.
+    copies = {"schema_version": "mortis.security/v1", "findings": [record] * 5000,
+              "invalid_history": [{"record": record}] * 5001}
+    assert len(service.history_findings(copies)) == 5000
+    with pytest.raises(ValueError, match="exceeds 10000 records"):
+        service.history_findings({**copies, "invalid_history": [{"record": {"n": number}} for number in range(5001)]})
+
+
+def test_set_aside_record_that_cannot_be_reported_stops_the_scan_before_model_requests(repository):
+    record = retained("bad", path="ok\x07.py")
+    session, progress, units = EmptySession(), [], []
+    with pytest.raises(engine.ResultValidationError, match="identifier"):
+        asyncio.run(service.scan(repository, session=session, scanner=scan_result, progress=progress.append,
+                                 on_unit=units.append,
+                                 previous={"schema_version": "mortis.security/v1", "findings": [record]}))
+    assert session.calls == [] and units == []
+    assert not any(row["phase"] in {"analysis", "report"} for row in progress)
+
+    def failing(item, timeout, stopped):
+        raise ValueError("Trivy failed")
+
+    with pytest.raises(engine.ResultValidationError, match="identifier"):
+        asyncio.run(service.scan(repository, session=session, scanner=failing,
+                                 previous={"schema_version": "mortis.security/v1", "findings": [record]}))
+
+
+def test_saved_set_aside_secret_stays_set_aside_across_later_scans(repository, monkeypatch, tmp_path):
+    from mortis_engine import operations
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    raw = "plainvalue-marker-5678"
+    commit(repository, {"config.py": f"setting = '{raw}'\n"})
+    scope = git(repository, "symbolic-ref", "HEAD")
+    key = scanner.identity_key()
+    # Scan 1 is saved by an older engine: valid redaction metadata, but a backslash path fails the checks.
+    record = retained("leak", kind="secret", path="dir\\config.py", rule_id="token", match_offset=0,
+                      match_bytes=len(raw), identity=engine.secure_digest("token\0" + raw, key))
+    with History(repository) as history:
+        history.finish(history.begin("scan", scope, {}), {
+            "schema_version": "mortis.security/v1", "repository": str(repository.resolve()),
+            "status": "partial", "findings": [record]})
+    requests, previous = [], []
+    real_scan = service.scan
+
+    async def spy(*args, **kwargs):
+        previous.append(json.loads(json.dumps(kwargs["previous"])))
+        requests.append([])
+        return await real_scan(*args, **kwargs)
+
+    async def send(connection, credentials, request, **kwargs):
+        requests[-1].append(request.model_dump_json())
+        return Response(output={"findings": [], "required_paths": []}, usage=Usage(total_tokens=1))
+
+    monkeypatch.setattr(gateway, "send", send)
+    monkeypatch.setattr(service, "scan", spy)
+    monkeypatch.setattr(service, "trivy", lambda *args: {
+        "findings": [], "targets": {}, "metadata": {"database_fresh": True}, "problems": []})
+    connection = {"kind": "api", "provider": "test", "protocol": "openai", "model": "fixture",
+                  "base_url": "https://example.com/v1", "options": {}}
+    reports = [operations.run(repository, kind="scan", connection=connection, get_credentials=lambda: {})
+               for _ in range(2)]
+    for report in reports:
+        assert [(row["id"], row["record"]) for row in report["invalid_history"]] == [("leak", record)]
+        assert [row["code"] for row in report["problem_details"]] == [service.PROBLEM_INVALID_HISTORY]
+        assert report["status"] == "partial" and report["grade"] is None and report["findings"] == []
+        assert raw not in json.dumps(report)
+    # The first run reads the old report; the second reads only what the first carried in `invalid_history`.
+    assert previous[0]["findings"] == [record] and "invalid_history" not in previous[0]
+    assert previous[1]["findings"] == [] and [row["record"] for row in previous[1]["invalid_history"]] == [record]
+    assert len(requests) == 2
+    for sent in requests:
+        assert any("setting = " in request for request in sent)
+        assert not any(raw in request for request in sent)
+
+
+def test_discarded_set_aside_secret_leaves_the_history_and_stays_redacted(repository, monkeypatch, tmp_path):
+    from mortis_engine import operations
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    raw = "plainvalue-marker-9012"
+    commit(repository, {"config.py": f"setting = '{raw}'\n"})
+    scope = git(repository, "symbolic-ref", "HEAD")
+    key = scanner.identity_key()
+    record = retained("leak", kind="secret", path="dir\\config.py", rule_id="token", match_offset=0,
+                      match_bytes=len(raw), identity=engine.secure_digest("token\0" + raw, key))
+    with History(repository) as history:
+        history.finish(history.begin("scan", scope, {}), {
+            "schema_version": "mortis.security/v1", "repository": str(repository.resolve()),
+            "status": "partial", "findings": [record]})
+    requests = []
+
+    async def send(connection, credentials, request, **kwargs):
+        requests[-1].append(request.model_dump_json())
+        return Response(output={"findings": [], "required_paths": []}, usage=Usage(total_tokens=1))
+
+    monkeypatch.setattr(gateway, "send", send)
+    monkeypatch.setattr(service, "trivy", lambda *args: {
+        "findings": [], "targets": {}, "metadata": {"database_fresh": True}, "problems": []})
+    connection = {"kind": "api", "provider": "test", "protocol": "openai", "model": "fixture",
+                  "base_url": "https://example.com/v1", "options": {}}
+
+    def run(**kwargs):
+        requests.append([])
+        return operations.run(repository, kind="scan", connection=connection, get_credentials=lambda: {}, **kwargs)
+
+    assert [row["id"] for row in run()["invalid_history"]] == ["leak"]
+    with pytest.raises(ValueError, match="requires a set-aside finding ID"):
+        run(discarded=["missing"])
+    assert requests[-1] == []
+
+    def interrupt(value):
+        if value.get("phase") == "analysis":
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        run(discarded=["leak"], progress=interrupt)
+    with History(repository) as history:
+        interrupted = history.db.execute(
+            "SELECT id, plan FROM runs WHERE report IS NULL ORDER BY started DESC LIMIT 1").fetchone()
+    assert json.loads(interrupted["plan"])["discarded"] == ["leak"]
+    # The resumed run reuses the saved list, and the next run does not bring the record back.
+    reports = [run(resume=interrupted["id"]), run()]
+    for report in reports:
+        assert report["invalid_history"] == [] and report["problems"] == [] and report["findings"] == []
+        assert report["status"] == "completed" and raw not in json.dumps(report)
+    for sent in requests[-2:]:
+        assert any("setting = " in request for request in sent)
+        assert not any(raw in request for request in sent)
+
+
+def test_discard_invalid_keeps_valid_findings_with_the_same_id():
+    from mortis_engine import operations
+
+    valid, invalid = retained("leak"), retained("leak", path="dir\\a.py")
+    previous = {"findings": [valid, invalid, retained("other")],
+                "invalid_history": [{"id": "leak", "reason": "Invalid", "record": invalid}]}
+    operations.discard_invalid(previous, ["leak"])
+    assert previous == {"findings": [valid, retained("other")], "invalid_history": []}
+    for prior in (None, {"findings": [invalid]}):
+        with pytest.raises(ValueError, match="requires a set-aside finding ID"):
+            operations.discard_invalid(prior, ["leak"])
+
+
+def test_scan_command_passes_discarded_ids(repository, monkeypatch):
+    from mortis_engine import cli
+    from mortis_engine.cli import analysis
+
+    captured = {}
+
+    def run(*args, **kwargs):
+        captured.update(kwargs)
+        raise ValueError("stop")
+
+    monkeypatch.setattr(analysis, "selected", lambda args: ("fixture", {}))
+    monkeypatch.setattr(analysis.config, "connection", lambda *args: {})
+    monkeypatch.setattr(analysis.operations, "run", run)
+    assert cli.main(["scan", "--repo", str(repository), "--discard-invalid", "one", "--discard-invalid", "two"]) == 1
+    assert captured["discarded"] == ["one", "two"]
+    captured.clear()
+    assert cli.main(["scan", "--repo", str(repository), "--resume", "run", "--discard-invalid", "one"]) == 1
+    assert captured == {}
+
+
+def test_discard_lasts_when_history_is_reconciled(repository, monkeypatch, tmp_path):
+    from mortis_engine import findings as saved_findings
+    from mortis_engine import operations
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    raw = "plainvalue-marker-3456"
+    commit(repository, {"config.py": f"setting = '{raw}'\n"})
+    scope = git(repository, "symbolic-ref", "HEAD")
+    key = scanner.identity_key()
+    record = retained("leak", kind="secret", path="dir\\config.py", rule_id="token", match_offset=0,
+                      match_bytes=len(raw), identity=engine.secure_digest("token\0" + raw, key))
+    with History(repository) as history:
+        history.finish(history.begin("scan", scope, {}), {
+            "schema_version": "mortis.security/v1", "repository": str(repository.resolve()),
+            "status": "partial", "findings": [record]})
+    requests, reconciled = [], []
+    reconcile = saved_findings._reconcile_scan_observations
+
+    def spy(*args, **kwargs):
+        reconciled.append(True)
+        return reconcile(*args, **kwargs)
+
+    async def send(connection, credentials, request, **kwargs):
+        requests[-1].append(request.model_dump_json())
+        return Response(output={"findings": [], "required_paths": []}, usage=Usage(total_tokens=1))
+
+    monkeypatch.setattr(saved_findings, "_reconcile_scan_observations", spy)
+    monkeypatch.setattr(gateway, "send", send)
+    monkeypatch.setattr(service, "trivy", lambda *args: {
+        "findings": [], "targets": {}, "metadata": {"database_fresh": True}, "problems": []})
+    connection = {"kind": "api", "provider": "test", "protocol": "openai", "model": "fixture",
+                  "base_url": "https://example.com/v1", "options": {}}
+
+    def run(**kwargs):
+        requests.append([])
+        return operations.run(repository, kind="scan", connection=connection, get_credentials=lambda: {}, **kwargs)
+
+    run()
+    discarding = run(discarded=["leak"])
+    assert discarding["invalid_history"] == []
+    # An assessment retry after the discard makes the next scan reconcile all earlier reports.
+    retried = retained("retry", state="false_positive")
+    with History(repository) as history:
+        history.finish(history.begin("assessment", scope, {}),
+                       {"finding": retried, "parent_run_id": discarding["run_id"]})
+    reconciled.clear()
+    report = run()
+    assert reconciled
+    assert report["invalid_history"] == [] and [row["id"] for row in report["findings"]] == ["retry"]
+    assert not any(row["code"] == service.PROBLEM_INVALID_HISTORY for row in report["problem_details"])
+    assert raw not in json.dumps(report)
+    assert any("setting = " in request for request in requests[-1])
+    assert not any(raw in request for request in requests[-1])
+
+
+def test_rotation_acknowledgement_ignores_set_aside_copies():
+    from mortis_engine import operations
+
+    secret = retained("leak", kind="secret", identity="b" * 64, match_offset=0)
+    previous = {"findings": [{**secret, "path": "dir\\a.py"}]}
+    with pytest.raises(ValueError, match="Rotation acknowledgement requires a retained secret finding ID"):
+        operations.acknowledge_rotations(previous, ["leak"])
+    previous = {"findings": [{**secret, "path": "dir\\a.py"}, secret]}
+    operations.acknowledge_rotations(previous, ["leak"])
+    assert "rotation" not in previous["findings"][0]
+    assert previous["findings"][1]["rotation"] == {"identity": "b" * 64}

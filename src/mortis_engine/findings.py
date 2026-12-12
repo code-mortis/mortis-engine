@@ -314,7 +314,9 @@ def triage(repository, *, run_id, finding_id, state, version, reason):
             if version != current:
                 raise ValueError("The finding changed. Refresh mortis findings before updating its state.")
             _, current_findings = _current(history, run_id)
-            current_finding = next(f for f in current_findings if f["id"] == finding_id)
+            current_finding = next((f for f in current_findings if f["id"] == finding_id), None)
+            if current_finding is None:
+                raise ValueError("The finding is not in the current history of this scan scope.")
             event = {"kind": origin["kind"], "scope": origin["scope"], "finding": finding_id,
                      "version": current + 1, "run": run_id, "previous": current_finding["decision"],
                      "state": state, "reason": reason, "created": time.time()}

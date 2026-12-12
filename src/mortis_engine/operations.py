@@ -21,7 +21,7 @@ from .workflow import Session
 
 def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=None,
         finding_run=None, resume=None, effort=None, rotations=(), concurrency=None, progress=lambda value: None,
-        overrides=None):
+        overrides=None, discarded=()):
     invocation_started = time.monotonic()
     if kind not in {"scan", "verify", "background", "summary"}:
         raise ValueError("Choose a supported local workflow.")
@@ -40,6 +40,7 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
             concurrency = saved.get("concurrency")
             overrides = saved.get("overrides")
             rotations = saved.get("rotations", [])
+            discarded = saved.get("discarded", [])
         continuous = continuous_assessment(saved) if kind == "scan" else False
         scan_policy = (saved.get("scan_policy") if saved is not None else SCAN_POLICY) if kind == "scan" else None
         if scan_policy not in (None, SCAN_POLICY):
@@ -92,6 +93,7 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                 decisions = snapshot(history, "scan", scope) if kind == "scan" else {}
                 run_id = history.begin(kind, scope, {"ref": ref, "sha": sha, "connection": identity,
                     "profile": profile, "finding_run": finding_run, "effort": effort, "rotations": list(rotations),
+                    "discarded": list(discarded),
                     "concurrency": concurrency, "overrides": overrides, "triage_versions": decisions,
                     **({"assessment_dispatch": ASSESSMENT_DISPATCH_POLICY, "scan_policy": scan_policy,
                         "scan_history_through": scan_cutoff} if kind == "scan" else
@@ -123,6 +125,10 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                                                      legacy=legacy)
                             if rotations:
                                 acknowledge_rotations(prior, rotations)
+                            # Discards of earlier completed scans stay applied when history is reconciled.
+                            inherited = earlier_discards(history, scope, scan_cutoff, previous if saved else ())
+                            if discarded or inherited:
+                                discard_invalid(prior, discarded, inherited)
                             return await security.scan(root, ref=sha, session=session, options=scan_options, previous=prior,
                                                        progress=progress, continuous=continuous, scan_policy=scan_policy)
                         if kind == "verify":
@@ -146,15 +152,18 @@ def run(repository, *, kind, connection, get_credentials, ref="HEAD", profile=No
                         if row.get("state", "open") in {"open", "accepted_risk"}) if result["status"] == "completed" else None
                     if result["status"] == "completed" and result["grade"] is None:
                         result["status"] = "partial"
-                        result.setdefault("problems", []).append(
-                            "Unresolved findings have unknown severity; a security grade cannot be established.")
+                        result.setdefault("problems", []).append(security.GRADE_UNKNOWN_MESSAGE)
+                        result.setdefault("problem_details", []).append(
+                            {"code": security.PROBLEM_GRADE_UNKNOWN, "message": security.GRADE_UNKNOWN_MESSAGE})
                     result["elapsed_seconds"] = time.monotonic() - invocation_started
                 history.finish(run_id, result)
                 return result
 
 
 def acknowledge_rotations(previous, ids):
-    by_id = {row["id"]: row for row in (previous or {}).get("findings", [])}
+    # A set-aside copy in reconciled history is not a retained finding.
+    by_id = {row["id"]: row for row in (previous or {}).get("findings", [])
+             if isinstance(row, dict) and not _invalid(row)}
     for identity in set(ids):
         row = by_id.get(identity)
         evidence = row.get("evidence") if row else None
@@ -162,3 +171,42 @@ def acknowledge_rotations(previous, ids):
         if evidence.get("kind") != "secret" or not evidence.get("identity"):
             raise ValueError("Rotation acknowledgement requires a retained secret finding ID from the same scan scope.")
         row["rotation"] = {"identity": evidence["identity"]}
+
+
+def earlier_discards(history, scope, cutoff, previous_runs=()):
+    """Return the ids that completed scans of this scope discarded, up to the pinned history."""
+    if cutoff is not None:
+        plans = [row[0] for row in history.db.execute("""
+            SELECT runs.plan FROM scan_completions AS finished JOIN runs ON runs.id=finished.run
+            WHERE finished.scope=? AND finished.kind='scan' AND finished.sequence<=?
+        """, (scope, cutoff))]
+    else:
+        plans = [history.row(run)["plan"] for run in previous_runs]
+    return {identity for plan in plans for identity in json.loads(plan).get("discarded", [])
+            if isinstance(identity, str)}
+
+
+def discard_invalid(previous, ids, inherited=()):
+    """Remove set-aside earlier findings, so later scans stop carrying them; valid findings stay.
+
+    Only `ids` must name a set-aside finding; `inherited` ids from earlier scans are applied silently.
+    """
+    previous = previous or {}
+    for identity in set(ids) | set(inherited):
+        carried = previous.get("invalid_history")
+        carried = carried if isinstance(carried, list) else []
+        if identity in ids and not any(isinstance(row, dict) and row.get("id") == identity for row in carried):
+            raise ValueError("Discarding requires a set-aside finding ID from the same scan scope.")
+        previous["invalid_history"] = [row for row in carried if not isinstance(row, dict) or row.get("id") != identity]
+        # Reconciled history can hold a legacy copy of the record in `findings`.
+        if isinstance(previous.get("findings"), list):
+            previous["findings"] = [row for row in previous["findings"]
+                                    if not (isinstance(row, dict) and row.get("id") == identity and _invalid(row))]
+
+
+def _invalid(finding):
+    try:
+        security.check_history_finding(finding)
+    except ValueError:
+        return True
+    return False

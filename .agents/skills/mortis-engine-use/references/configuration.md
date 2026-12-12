@@ -189,6 +189,9 @@ Only after the user confirms rotation/revocation of a reported secret, add
 `--acknowledge-rotation FINDING_ID` to a new scan of the same scope. Removing a
 secret from source alone is not rotation.
 
+Only after the user confirms that a set-aside earlier finding (listed in `invalid_history`)
+can be dropped, add `--discard-invalid FINDING_ID` to a new scan of the same scope.
+
 History and retained snapshots live under `$XDG_STATE_HOME/mortis` (default
 `~/.local/state/mortis`). Preserve previous reports and reservations. For offline
 tests or examples, set both XDG configuration and state paths to temporary,
