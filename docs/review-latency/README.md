@@ -25,10 +25,14 @@ proposals. **There is no plan yet.** The files hold findings and proposals only.
 
 A large review has two problems. They are connected, and assessment is the larger one.
 
-| Problem | In the cancelled run | Cause |
-| --- | --- | --- |
-| **Discovery**, with the second pass | About 37 minutes, 152 requests, 5.4M tokens | The rounds of a batch run in sequence (4 with `effort = high`). The second pass waits for all of the first pass. One timeout stops the stage |
-| **Assessment** | 82 minutes or more, not finished, 185 requests, 16.1M tokens (75%) | One request or more for each candidate. Connected candidates run one at a time. Each context grows with each earlier candidate |
+| Problem | In the cancelled run | Today ÷ ideal | Cause |
+| --- | --- | --- | --- |
+| **Discovery**, with the second pass | About 37 minutes, 152 requests, 5.4M tokens | 1.3 to 1.8 | The rounds of a batch run in sequence (4 with `effort = high`). The second pass waits for all of the first pass. One timeout stops the stage |
+| **Assessment** | 82 minutes or more, not finished, 185 requests, 16.1M tokens (75%). 134 to 153 minutes projected | About 5 to 7 | One request or more for each candidate. Connected candidates run one at a time. Each context grows with each earlier candidate |
+
+The two problems are of different kinds. In discovery, the work is long: one long
+sequential chain for each batch. It sets the minimum time of a small review. In
+assessment, the work waits in a queue. It takes a large review to hours.
 
 The connection: in completed runs, the second pass supplies about half of the candidates
 (44% to 54%), and each added candidate makes assessment longer. In the benchmark, the
@@ -61,15 +65,33 @@ has no duration for a request.
 
 Proposed on 2026-12-12. The numbers are provisional until request times are saved.
 
-- Goal 0, measurement: each request saves its start time and end time.
-- Goal 1, efficiency: observed time is at most 1.25 times the ideal time. Today: 1.4 to
-  3.2 with candidates. Target: 1.25 or less.
-- Goal 2, constant cost: the largest token use of a candidate is at most 3 times the
-  median, and at most 1.5 requests for each candidate. Today: 1.5 to 10 times (658k against
-  64k in the cancelled run) and 1.2 to 1.9 requests.
-- Goal 3, reliability: one failed request affects only its own batch or candidate.
-- Goal 4, time by amount of work (model A, `effort = high`, second pass on,
-  `concurrency = 8`):
+The goals are in two groups, one for each problem. The ideal time of a stage is the time
+of the same work at the full `concurrency`, with no serial groups and no waits.
+
+**Condition.** M: each request saves its start time and its end time.
+
+**Discovery goals.**
+
+| Goal | Target | Today |
+| --- | --- | --- |
+| DG1: efficiency | Discovery time is at most 1.25 times its ideal | 1.3 to 1.8 in the cancelled run |
+| DG2: the second pass does not wait | The second pass of a batch starts when its first pass ends | It waits for the first pass of all batches |
+| DG3: failure isolation | One failed request affects only its own batch | 2 timeouts stopped the stage: 10 of about 27 batches ran |
+| DG4 (a): bounded chain | The longest chain of a batch is at most 2 times the average | 4.2 times in the cancelled run |
+| DG4 (b): time that the second pass adds | At most about 70% in a review of one batch | About 130% (4.8 against 11.0 minutes) |
+
+**Assessment goals.**
+
+| Goal | Target | Today |
+| --- | --- | --- |
+| AG1: efficiency | Assessment time is at most 1.25 times its ideal | About 5 to 7 times in the cancelled run |
+| AG2 (a): constant cost | The largest token use of a candidate is at most 3 times the median | 1.5 to 10 times |
+| AG2 (b): requests | At most 1.5 requests for each candidate | 1.2 to 1.9 |
+| AG3: failure isolation | One failed request affects only its own candidate | One request with unknown consumption fails all later requests |
+
+**Goals for the whole review.** RG1: observed time is at most 1.25 times the ideal time.
+Today: 1.4 to 3.2 with candidates. RG2: time by amount of work (model A, `effort = high`,
+second pass on, `concurrency = 8`):
 
 | Work | Today | Target |
 | --- | --- | --- |

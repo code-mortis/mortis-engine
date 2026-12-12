@@ -170,7 +170,7 @@ round takes.
 anchor after dispatch can limit them.
 
 **Estimate.** Time: the serial groups disappear, so the cancelled run moves from 170 to
-190 minutes toward its ideal of about 40 to 54 minutes. Tokens: about 3M assessment input
+190 minutes toward its ideal of about 42 to 58 minutes. Tokens: about 3M assessment input
 tokens instead of 25M to 30M (166 candidates at a median of 11k tokens, with the measured
 share of second and third rounds). The smaller input decreases the cost, not the time.
 

@@ -154,7 +154,8 @@ The observed/ideal ratio is 1.0 when the run uses full concurrency.
 | Runs with 0–1 candidates | – | 0.75–1.2 |
 
 Coordinator's extrapolation: with all 166 candidates of the cancelled run, the ideal is
-about 40 to 54 minutes (assessment output scaled by 166/121).
+about 42 to 58 minutes (assessment output scaled by 166/121). By stage: discovery 21 to
+28 minutes (the longest chain, 162k output tokens), and assessment 22 to 29 minutes.
 
 ## Metrics normalized by size
 
