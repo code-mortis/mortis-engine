@@ -130,8 +130,7 @@ Values are **Read** from issues.
   - 35 files, 7 groups, concurrency 16: about 47 min. "The longest group dominates."
     More concurrency did not help.
   - A 429 (RPM limit) failed a whole group.
-  - Unconfirmed: the source of issue #2113. It could come from the integration of the
-    investigator.
+  - Unconfirmed: the source of issue #2113.
 - open-code-review #1418: 1 commit took more than 20 min and about 1.3M tokens.
 - open-code-review #1027: 2 files took 10m48s, with 16 requests at concurrency 1.
 
@@ -257,7 +256,7 @@ Output decode is the main cost. Prefill adds only 1-6 s, even at 200k input.
   was 6.3 s and 7.8 s. p99 was 77 s and 92 s. That is about 12 times the median.
 - Blogs (snip) report p99 at 2-7 times p50 inside one size bucket.
 - Timeouts (snip, V): Anthropic recommends streaming or the Batch API for requests longer
-  than 10 minutes [13][14].
+  than 10 minutes.
   - The SDKs reject non-streaming requests that they expect to exceed about 10 minutes.
   - The TypeScript SDK default timeout is 10 minutes. With a large `max_tokens`, the SDK
     calculates the timeout dynamically, up to about 60 minutes.
@@ -433,9 +432,6 @@ Report 3 (open projects). Citation [12] covers all URLs below.
 
 Report 2 (request time and tolerated wait). The report names its sources but gives no
 URLs. It names: Artificial Analysis model pages and methodology page, OpenRouter,
-Epoch AI, Anthropic rate-limit and timeout docs [13][14], Nielsen, Google SWE book Ch. 20,
+Epoch AI, Anthropic rate-limit and timeout docs, Nielsen, Google SWE book Ch. 20,
 Google AutoCommenter, Fowler on CI, Uber uReview, Greptile, ByteDance BitsAI-CR, Meta,
 Parnin and Jaspan & Green 2023.
-
-13. Anthropic rate-limit and timeout documentation (no URL in the report)
-14. Anthropic Batch API and streaming guidance (no URL in the report)

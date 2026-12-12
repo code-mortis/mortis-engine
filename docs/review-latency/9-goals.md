@@ -43,8 +43,8 @@ Observed time is at most 1.25 times the ideal time.
 
 ## Goal 2: constant cost for each candidate
 
-- (a) The largest input of a candidate is at most 3 times the median input. Today in the
-  cancelled run: median 64k tokens, maximum 658k.
+- (a) The largest token use of a candidate is at most 3 times the median. Today: 1.5 to 10
+  times. In the cancelled run: median 64k tokens, maximum 658k.
 - (b) At most 1.5 requests for each candidate. Today: 1.2 to 1.9.
 
 A large input costs tokens but little time: prefill adds 1 to 6 seconds at 200k input
@@ -69,6 +69,8 @@ target is about 1.25 times the ideal, rounded.
 | 9 to 32 batches, more than 100 candidates | 170 to 190 min, projected | 60 min or less | No comparable data |
 | More than 32 batches | No data | No time target. Use a time budget and report partial coverage | Every tool caps the size or the time |
 
+- No saved run of 9 to 32 batches with few candidates had the second pass on. The "today"
+  values of that row come from runs with the pass off.
 - A batch holds up to 96 KiB of unit bytes, so the file counts are approximate.
 - A different model or effort changes the minutes in proportion to its request time.
   Goal 1 stays valid.

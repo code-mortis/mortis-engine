@@ -64,9 +64,9 @@ Proposed on 2026-12-12. The numbers are provisional until request times are save
 - Goal 0, measurement: each request saves its start time and end time.
 - Goal 1, efficiency: observed time is at most 1.25 times the ideal time. Today: 1.4 to
   3.2 with candidates. Target: 1.25 or less.
-- Goal 2, constant cost: the largest input of a candidate is at most 3 times the median,
-  and at most 1.5 requests for each candidate. Today: about 10 times (658k against 64k) and
-  1.2 to 1.9 requests.
+- Goal 2, constant cost: the largest token use of a candidate is at most 3 times the
+  median, and at most 1.5 requests for each candidate. Today: 1.5 to 10 times (658k against
+  64k in the cancelled run) and 1.2 to 1.9 requests.
 - Goal 3, reliability: one failed request affects only its own batch or candidate.
 - Goal 4, time by amount of work (model A, `effort = high`, second pass on,
   `concurrency = 8`):
