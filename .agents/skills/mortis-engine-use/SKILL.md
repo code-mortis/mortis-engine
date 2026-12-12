@@ -125,6 +125,12 @@ include `errors` and `stage_errors`; scans expose `problems` and stage details.
 For scans, read `problems` for supported manifests that lack dependency inventory
 in their directory and ecosystem. A missing source or a Trivy check lost on
 resume can leave the report partial. Report validated findings with that gap.
+Scans also report `problem_details` (one `{code, message}` item for each `problems`
+entry, in order) and `invalid_history` (earlier findings set aside as
+`{id, reason, record}`, which makes the scan partial with exit `2`). Treat a
+set-aside finding as unresolved history, not as fixed; remove it only with
+`mortis scan --discard-invalid FINDING_ID` after the user checks it. Reports saved
+before 0.1.20 have neither field.
 For branch review reuse, read `comparison` for the strategy and previous run ID.
 `coverage.completed` counts new analysis and `coverage.reused` records prior
 coverage. An unchanged skip links to the earlier report without new findings.
@@ -193,7 +199,7 @@ Resume retains pinned inputs, connection, overrides and the original assessment
 policy. A scan also keeps its original analysis policy and history. A scan resumed
 after an upgrade uses the observations and assessment retries available to its
 saved plan. Runs created before continuous assessment resume in batches. Omit new scope,
-effort, concurrency, graph, limit and branch comparison flags. Inspect unfinished runs before deciding to
+effort, concurrency, graph, limit, `--discard-invalid` and branch comparison flags. Inspect unfinished runs before deciding to
 resume. Retry an assessment only when its listing says it is eligible; it uses
 the original evidence and saves a separate `mortis.assessment/v1` result without
 repeating analysis, Trivy or summaries. Unknown consumption retains its

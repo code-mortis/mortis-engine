@@ -607,7 +607,8 @@ async def post_json(client: httpx.AsyncClient, url: str, headers, body: dict | b
                     chunks.append(chunk)
                 if response.status_code >= 400:
                     status = response.status_code
-                    code = "authentication" if status in {401, 403} else "rate_limit" if status == 429 else "provider_error"
+                    code = ("authentication" if status in {401, 403} else "quota" if status == 402
+                            else "rate_limit" if status == 429 else "provider_error")
                     if 500 <= status < 600:
                         code = f"provider_http_{status}"
                     try:
@@ -625,7 +626,8 @@ async def post_json(client: httpx.AsyncClient, url: str, headers, body: dict | b
                                 code = "schema_unsupported"
                     except (ValueError, UnicodeError, RecursionError):
                         pass
-                    known_rejection = status in {400, 401, 403, 404, 405, 413, 415, 422, 429}
+                    # 402 rejects before inference, like 401 and 429, so nothing was consumed.
+                    known_rejection = status in {400, 401, 402, 403, 404, 405, 413, 415, 422, 429}
                     raise InferenceError(code, {"authentication": "The provider denied the connection credentials.",
                                                "rate_limit": "The provider rate limit was reached.",
                                                "quota": "The provider quota or credit balance was exhausted.",

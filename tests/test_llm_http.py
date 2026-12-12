@@ -514,6 +514,26 @@ def test_quota_and_configured_retry_codes(status, body, configured, code, retry)
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("status,content,configured,code,unknown", [
+    (402, b'{"error": {"type": "payment_required", "message": "secret provider text"}}', None, "quota", False),
+    (402, b"<html>secret provider text</html>", None, "quota", False),
+    (402, b"", None, "quota", False),
+    (402, b'{"error": {}}', [402, 429], "quota", False),
+    (502, b'{"error": {}}', None, "provider_http_502", True),
+])
+def test_payment_required_is_a_quota_rejection(status, content, configured, code, unknown):
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda wire: httpx.Response(status, content=content))) as client:
+            with pytest.raises(llm_http.InferenceError) as caught:
+                await llm_http.post_json(client, "https://provider.example/v1", {}, {}, retry_codes=configured)
+            error = caught.value
+            assert error.code == code and error.status_code == status
+            assert error.consumption_unknown is unknown and error.retryable is False
+            assert "secret provider text" not in str(error)
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("protocol", PROTOCOLS)
 @pytest.mark.parametrize("options,status,provider_code,code,retry,unknown", [
     ({}, 429, "rate_limit_error", "rate_limit", True, False),

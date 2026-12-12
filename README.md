@@ -456,6 +456,8 @@ Semantic analysis starts with the assigned file and can request supporting files
 
 An optional `[scan]` table in `mortis.toml` accepts `model`, `effort`, `concurrency`, `language`, `exclusions`, `timeout_seconds`, `token_budget`, `max_output_tokens`, `assessment_token_budget` and `verification_token_budget`. The scan output limit inherits `[review].max_output_tokens` unless overridden in `[scan]`. Scan defaults use high effort and four concurrent file requests. `mortis config show` displays effective review and scan settings. After rotating or revoking a reported secret, pass `--acknowledge-rotation FINDING_ID` on the next scan of that scope so Mortis can verify removal. Use the ID printed with the original finding. To stop carrying an earlier finding that the scan set aside in `invalid_history`, pass `--discard-invalid FINDING_ID`. Mortis keeps removing the value of a discarded secret from source.
 
+The scan report keeps `problems` and adds `problem_details`, one `{code, message}` item for each entry, in the same order. An earlier finding that fails its own checks no longer stops the scan: the scan sets it aside in `invalid_history` as `{id, reason, record}` and does not use it. The scan is then partial and `mortis scan` exits with code 2. If Trivy fails, the exit code stays 1. Reports saved before 0.1.20 have neither field.
+
 ## Optional code graph
 
 ```sh
@@ -678,6 +680,9 @@ A host can also run the workflows themselves on its own jobs and storage:
   fields),
   `scan(advisory_lookup=..., history_for=...)`, `scanner.trivy(binary=..., version=..., cache_dir=...,
   env=..., run=...)` and `scanner.use_identity_key(key)`.
+- **Errors.** `workflow.StageResultError` (a result failed validation after the repair attempt),
+  `discovery.DiscoveryError` (`status` is `disconnected`, `unsupported` or `unavailable`) and
+  `security_scans.service.HistoryError` (`finding_id`) are `ValueError` subclasses.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing and
 [SECURITY.md](SECURITY.md) to report a vulnerability privately. Release preparation,
