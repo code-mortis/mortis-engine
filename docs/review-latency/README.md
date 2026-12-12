@@ -106,8 +106,10 @@ These are statements to test, not decisions.
    ([12-graph-references.md](12-graph-references.md)).
 4. Verification of one candidate does not need the results of the other candidates.
    Duplicates are 4% of the candidates ([11-source-requests.md](11-source-requests.md)).
-5. The second pass gives the best measured results of this engine. Independent passes in
-   parallel are an alternative with no measurement in this engine.
+5. The second pass gives the best measured results of this engine. One narrow form of a
+   parallel pass ran with no gain: one more discovery request for each batch, with three
+   specialist lenses ([14-tested-variants.md](14-tested-variants.md)). Two or more full
+   passes at the same time, with a vote or a judge, did not run in any form.
 6. The evidence does not decide between prepared context and an agent that explores.
    Several tools moved to an agent loop and report better quality.
 
