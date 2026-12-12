@@ -131,6 +131,10 @@ entry, in order) and `invalid_history` (earlier findings set aside as
 set-aside finding as unresolved history, not as fixed; remove it only with
 `mortis scan --discard-invalid FINDING_ID` after the user checks it. Reports saved
 before 0.1.20 have neither field.
+Reviews also report `open_findings` (`{id, severity}` of current and earlier open
+findings), `earlier_open_findings`, `fully_covered` and `verified_fixes`; use them
+for open counts and verified fixes instead of deriving them. Reports saved before
+0.1.21 lack these fields.
 For branch review reuse, read `comparison` for the strategy and previous run ID.
 `coverage.completed` counts new analysis and `coverage.reused` records prior
 coverage. An unchanged skip links to the earlier report without new findings.
