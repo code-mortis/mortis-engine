@@ -23,6 +23,13 @@ proposals. **There is no plan yet.** The files hold findings and proposals only.
 | [10-code-graph.md](10-code-graph.md) | What the optional code graph contains, costs and does in a review today |
 | [11-source-requests.md](11-source-requests.md) | What the model asks for in its source rounds, and where the tokens go, from 953 runs |
 | [12-graph-references.md](12-graph-references.md) | Public evidence on code graphs and program structure with an LLM: tokens, time and quality |
+| [13-alternatives.md](13-alternatives.md) | Review approaches that the engine does not use: a map, the evidence for the proposals, new candidates and combinations |
+| [14-tested-variants.md](14-tested-variants.md) | The variants that the benchmarks project measured, the noise between runs, and the position against other tools |
+| [15-review-products.md](15-review-products.md) | Review products and open reviewers: design, time and price of one review |
+| [16-pipeline-research.md](16-pipeline-research.md) | Research on passes, agents, models, verifiers, effort and the pipelines of companies |
+| [17-analysis-hybrids.md](17-analysis-hybrids.md) | Analyzer findings as candidates, reduction of the change, depth by risk, the unit of review |
+| [18-execution-verification.md](18-execution-verification.md) | Verification by execution, its cost and risk, and the substitutes with no execution |
+| [19-cost-latency.md](19-cost-latency.md) | Tokens and cost of one review, prompt cache rules, effort, faster inference |
 
 ## The two problems
 
@@ -159,6 +166,7 @@ See [9-goals.md](9-goals.md).
 | Objectives | Agreed on 2026-12-12 |
 | Goals | Proposed on 2026-12-12. Numbers provisional until request times are saved |
 | Proposals in [6-proposals.md](6-proposals.md) | Proposals only. None is decided, and none is implemented |
+| Candidates in [13-alternatives.md](13-alternatives.md) | Candidates only. They are not in the proposals file |
 | Plan | Does not exist yet |
 
 Two earlier ideas do not agree with the objectives, because they lose the results of the
@@ -177,6 +185,11 @@ second pass: "second pass off by default" and "delete the second pass". See
   published research. It produced [10-code-graph.md](10-code-graph.md),
   [11-source-requests.md](11-source-requests.md) and
   [12-graph-references.md](12-graph-references.md).
+- A fourth round of six investigations studied alternative review approaches: the review
+  techniques in the source, products, research, program analysis, execution, and cost and
+  latency. The coordinator also read the results of the companion `mortis-benchmarks`
+  project and fetched 36 public sources a second time. It produced
+  [13-alternatives.md](13-alternatives.md) to [19-cost-latency.md](19-cost-latency.md).
 - The saved run was read with `mortis runs` and with a read-only SQLite connection.
   No run was resumed, retried or changed. No provider was called.
 - No test and no benchmark ran. Every effect in the proposals is an estimate until it is
