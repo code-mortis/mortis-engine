@@ -1,11 +1,115 @@
 # Review latency investigation
 
-This folder records why large reviews take hours, the objectives for the fix, and the
-proposals. **There is no plan yet.** The files hold findings and proposals only.
+This folder records why large reviews take hours, and the evidence for a redesign of the
+review pipeline. **Read "Direction" first: the question of this work changed.** There is
+no plan and no chosen design yet. The files hold findings, goals, proposals and
+candidates only.
 
 - Date of the investigation: 2026-12-12.
 - Engine commit: `6986cb4` (release 0.1.21). All `path:line` references use this commit.
 - Trigger: saved review run `f259b5df42d046bc88e93b93e7725ad1`, cancelled after about two hours.
+
+## Direction
+
+Decided on 2026-12-12.
+
+**The question changed.** It is no longer "how do we repair discovery and assessment". It
+is: **how do we redesign the review pipeline to get better time, recall, precision, token
+use and overall quality.**
+
+The design of today is not a constraint. If the best design changes all of the pipeline,
+the pipeline changes.
+
+### What this means for the files
+
+- [9-goals.md](9-goals.md) and [6-proposals.md](6-proposals.md) were written to repair
+  the pipeline of today. They are **not the guide of the redesign**. Do not use them as
+  criteria or as a list of tasks. They stay as reference:
+  - the "today" values in the goals are the baseline for a comparison;
+  - the constraints in each proposal tell what a change breaks: saved runs, contracts
+    and reservations;
+  - the low-cost proposals describe candidate design C below.
+- The criteria of the redesign are written new, from the five criteria below and from
+  the evidence files. No goal exists yet for recall, precision or overall quality.
+- The candidates in [13-alternatives.md](13-alternatives.md) are possible parts of a
+  design.
+- All other files are evidence.
+- "The two problems", "Objectives" and "Goals" below were written before this change.
+  They describe the pipeline of today.
+
+### Criteria
+
+A design is better when it improves these, measured in the benchmark:
+
+- time;
+- recall;
+- precision;
+- token use;
+- overall quality of the review.
+
+### Open decisions
+
+None of these is decided.
+
+1. **The comparison rule**, for a design that improves one criterion and makes another
+   worse. One proposal: recall and precision are a floor, not below the values that the
+   second pass gives today ([../second-pass.md](../second-pass.md)); time and token use
+   are what a design minimizes; failure isolation is a requirement.
+2. **What stays.** One proposal: the redesign covers planning, context, discovery of
+   findings, verification of findings and the order of the stages. These parts stay: the
+   security model (untrusted source, parser isolation, redaction, endpoint and credential
+   policy), run history and resume, token reservations, provider transport, report
+   contracts and the benchmarks.
+3. **Whether the code graph can be mandatory.** It needs Docker in a review today
+   ([10-code-graph.md](10-code-graph.md)).
+4. **Whether a new pipeline must read the saved runs of the pipeline of today,** or starts
+   with a new contract. The setting `analysis_engine` has one value today, `"mortis"`
+   (`src/mortis_engine/review/settings.py:30`). A new pipeline can be a second value.
+
+### Proposed process
+
+Not decided.
+
+1. Set the criteria and the comparison rule.
+2. Make measurement possible: the time of each request and the token use of each part of
+   a request. The saved data has neither today.
+3. Measure the baseline of the pipeline of today with that data.
+4. Describe two or three candidate designs on paper: the steps in sequence, the calls and
+   the context of each.
+5. Build the smallest version of each design that permits a comparison.
+6. Compare them in the benchmark, and choose with the data.
+
+Steps 1 to 4 need no provider call. Steps 5 and 6 need explicit authorization.
+
+### Candidate designs named until now
+
+No design is described yet. These three were named before files 13 to 19 existed. A
+description of the designs must also use the candidates and combinations in
+[13-alternatives.md](13-alternatives.md).
+
+- **A. Slice pipeline.** Deterministic context before the request, one call for each
+  group, independent passes in parallel, verification in parallel.
+- **B. Agent pipeline.** One agent with tools for each group, and validators in parallel.
+- **C. The pipeline of today with the low-cost repairs.** The baseline.
+
+### What the evidence supports until now
+
+These are statements to test, not decisions.
+
+1. Time follows the longest chain of requests in sequence. A design with a small, fixed
+   number of steps in sequence keeps its time when the change grows
+   ([7-saved-runs.md](7-saved-runs.md), [8-latency-references.md](8-latency-references.md)).
+2. Most of the source that the model asks for is already in the request or can be
+   predicted ([11-source-requests.md](11-source-requests.md)).
+3. A slice anchored to the change is the best measured context for a review. Whole files
+   and context that the model did not ask for can lower quality
+   ([12-graph-references.md](12-graph-references.md)).
+4. Verification of one candidate does not need the results of the other candidates.
+   Duplicates are 4% of the candidates ([11-source-requests.md](11-source-requests.md)).
+5. The second pass gives the best measured results of this engine. Independent passes in
+   parallel are an alternative with no measurement in this engine.
+6. The evidence does not decide between prepared context and an agent that explores.
+   Several tools moved to an agent loop and report better quality.
 
 ## Files
 
@@ -16,10 +120,10 @@ proposals. **There is no plan yet.** The files hold findings and proposals only.
 | [3-assessment.md](3-assessment.md) | How assessment works and why it becomes a serial chain |
 | [4-transport.md](4-transport.md) | Concurrency, timeouts, unknown consumption, prompt caching, benchmark records |
 | [5-other-tools.md](5-other-tools.md) | How other review tools and published research structure the same work |
-| [6-proposals.md](6-proposals.md) | The proposals, grouped by objective |
+| [6-proposals.md](6-proposals.md) | Reference only: the proposals to repair the pipeline of today, grouped by objective |
 | [7-saved-runs.md](7-saved-runs.md) | Request time, the model of review time and the ideal time, from saved runs and benchmark results |
 | [8-latency-references.md](8-latency-references.md) | Public evidence for realistic goals: latency and size, limits of other tools, request time, tolerated wait |
-| [9-goals.md](9-goals.md) | The goals, with today's values and targets |
+| [9-goals.md](9-goals.md) | Reference only: the goals for the pipeline of today, with today's values and targets |
 | [10-code-graph.md](10-code-graph.md) | What the optional code graph contains, costs and does in a review today |
 | [11-source-requests.md](11-source-requests.md) | What the model asks for in its source rounds, and where the tokens go, from 953 runs |
 | [12-graph-references.md](12-graph-references.md) | Public evidence on code graphs and program structure with an LLM: tokens, time and quality |
@@ -32,6 +136,9 @@ proposals. **There is no plan yet.** The files hold findings and proposals only.
 | [19-cost-latency.md](19-cost-latency.md) | Tokens and cost of one review, prompt cache rules, effort, faster inference |
 
 ## The two problems
+
+These are the problems of the pipeline of today. They are evidence for the redesign, not
+the limit of the work.
 
 A large review has two problems. They are connected, and assessment is the larger one.
 
@@ -50,7 +157,8 @@ pass doubles the tokens, and most of the added tokens are assessment.
 
 ## Objectives
 
-Agreed on 2026-12-12.
+Agreed on 2026-12-12, before the change of direction. They were written for the repair of
+the pipeline of today. "Direction" now sets the aim of the work.
 
 **General objective.** A large review takes minutes, not hours, with the same quality
 that the second pass gives today.
@@ -73,7 +181,10 @@ has no duration for a request.
 
 ## Goals
 
-Proposed on 2026-12-12. The numbers are provisional until request times are saved.
+Reference only. These goals were proposed on 2026-12-12 for the repair of the pipeline of
+today, before the change of direction. They are not the criteria of the redesign. Their
+"today" values are the baseline. The numbers are provisional until request times are
+saved.
 
 The goals are in two groups, one for each problem. The ideal time of a stage is the time
 of the same work at the full `concurrency`, with no serial groups and no waits.
@@ -163,9 +274,13 @@ See [9-goals.md](9-goals.md).
 
 | Item | Status |
 | --- | --- |
-| Objectives | Agreed on 2026-12-12 |
-| Goals | Proposed on 2026-12-12. Numbers provisional until request times are saved |
-| Proposals in [6-proposals.md](6-proposals.md) | Proposals only. None is decided, and none is implemented |
+| Direction | Decided on 2026-12-12: redesign of the review pipeline |
+| Comparison rule, what stays, graph as mandatory, saved runs | Open decisions |
+| Design | Not chosen. No candidate design is described yet |
+| Objectives | Agreed on 2026-12-12, before the change of direction |
+| Criteria of the redesign | Not written. No goal exists for recall, precision or overall quality |
+| Goals in [9-goals.md](9-goals.md) | Reference only. Written for the pipeline of today. Numbers provisional |
+| Proposals in [6-proposals.md](6-proposals.md) | Reference only. Repairs of the pipeline of today. None is decided, and none is implemented |
 | Candidates in [13-alternatives.md](13-alternatives.md) | Candidates only. They are not in the proposals file |
 | Plan | Does not exist yet |
 
