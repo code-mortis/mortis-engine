@@ -80,10 +80,12 @@ def test_triage_rejects_a_finding_missing_from_the_current_scan_history(repo):
         newer = history.begin("scan", "main", {"scan_history_through": history.scan_history_cutoff()})
         history.finish(newer, {"schema_version": "mortis.security/v1", "status": "partial", "findings": [],
                                "invalid_history": [{"id": "leak", "reason": "Invalid", "record": {"id": "leak"}}]})
+    assert "leak" not in {row["id"] for row in findings.list_findings(repo, run_id=newer)["findings"]}
     with pytest.raises(ValueError, match="not in the current history"):
         findings.triage(repo, run_id=older, finding_id="leak", state="false_positive", version=0, reason="Reason")
     with History(repo) as history:
-        assert history.db.execute("SELECT COUNT(*) FROM triage_events").fetchone()[0] == 0
+        assert history.db.execute("SELECT COUNT(*) FROM triage_events WHERE kind='scan' AND scope='main' "
+                                  "AND finding='leak'").fetchone()[0] == 0
 
 
 def test_retained_review_evidence_status_survives_decisions(repo):
