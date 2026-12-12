@@ -17,6 +17,9 @@ proposals. **There is no plan yet.** The files hold findings and proposals only.
 | [4-transport.md](4-transport.md) | Concurrency, timeouts, unknown consumption, prompt caching, benchmark records |
 | [5-other-tools.md](5-other-tools.md) | How other review tools and published research structure the same work |
 | [6-proposals.md](6-proposals.md) | The proposals, grouped by objective |
+| [7-saved-runs.md](7-saved-runs.md) | Request time, the model of review time and the ideal time, from saved runs and benchmark results |
+| [8-latency-references.md](8-latency-references.md) | Public evidence for realistic goals: latency and size, limits of other tools, request time, tolerated wait |
+| [9-goals.md](9-goals.md) | The goals, with today's values and targets |
 
 ## The two problems
 
@@ -54,9 +57,29 @@ that the second pass gives today.
 **Condition for all objectives.** Each improvement can be measured. Today the saved data
 has no duration for a request.
 
-**Time target: not decided.** Reference: other tools publish 4 to 20 minutes for a review
-with a verification step. A first target of less than 30 minutes for a change of the size
-of the cancelled run (66 files, 166 candidates) is proposed, not agreed.
+## Goals
+
+Proposed on 2026-12-12. The numbers are provisional until request times are saved.
+
+- Goal 0, measurement: each request saves its start time and end time.
+- Goal 1, efficiency: observed time is at most 1.25 times the ideal time. Today: 1.4 to
+  3.2 with candidates. Target: 1.25 or less.
+- Goal 2, constant cost: the largest input of a candidate is at most 3 times the median,
+  and at most 1.5 requests for each candidate. Today: about 10 times (658k against 64k) and
+  1.2 to 1.9 requests.
+- Goal 3, reliability: one failed request affects only its own batch or candidate.
+- Goal 4, time by amount of work (model A, `effort = high`, second pass on,
+  `concurrency = 8`):
+
+| Work | Today | Target |
+| --- | --- | --- |
+| 1 batch (up to about 5 files) | 10 to 11 min | 8 min or less |
+| 2 to 8 batches (about 6 to 30 files) | 7 to 27 min | 15 min or less; 20 min or less with more than 15 candidates |
+| 9 to 32 batches, few candidates | 7 to 28 min | 20 min or less |
+| 9 to 32 batches, more than 100 candidates | 170 to 190 min, projected | 60 min or less |
+| More than 32 batches | No data | No time target. Use a time budget and report partial coverage |
+
+See [9-goals.md](9-goals.md).
 
 ## Findings
 
@@ -77,13 +100,22 @@ of the cancelled run (66 files, 166 candidates) is proposed, not agreed.
    second-pass timeouts stopped the second pass after 10 of about 27 batches.
 6. Other tools finish a review with a verification step in 4 to 20 minutes. None of the
    surveyed tools gives a verifier the results of all earlier verifications.
+7. Request time follows the output tokens: about 7.7 to 10.5 seconds for each 1,000.
+8. The size in files or lines does not predict the review time. The longest sequential
+   chain does.
+9. Observed time is 1.4 to 3.2 times the ideal time with candidates, and about 1.0 with
+   none.
+10. A review of one batch takes a median of 4.8 minutes with no second pass and 11.0
+    minutes with it.
+11. An input of 200k tokens adds only seconds. The growing context costs tokens, and the
+    serial order costs time.
 
 ## Status
 
 | Item | Status |
 | --- | --- |
 | Objectives | Agreed on 2026-12-12 |
-| Time target | Not decided |
+| Goals | Proposed on 2026-12-12. Numbers provisional until request times are saved |
 | Proposals in [6-proposals.md](6-proposals.md) | Proposals only. None is decided, and none is implemented |
 | Plan | Does not exist yet |
 
@@ -95,6 +127,9 @@ second pass: "second pass off by default" and "delete the second pass". See
 
 - Five investigations ran in parallel: the saved run, the pipeline, assessment,
   transport, and public sources.
+- A second round of four investigations (three on public sources, one read-only on saved
+  runs and benchmark results) produced [7-saved-runs.md](7-saved-runs.md) and
+  [8-latency-references.md](8-latency-references.md).
 - The saved run was read with `mortis runs` and with a read-only SQLite connection.
   No run was resumed, retried or changed. No provider was called.
 - No test and no benchmark ran. Every effect in the proposals is an estimate until it is

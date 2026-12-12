@@ -69,6 +69,10 @@ Results:
 - The context of candidate n in a group holds the results of all n − 1 predecessors.
   Total input grows with the square of the group size.
 - Large changes make large groups, because citations connect files.
+- The two effects are different. The serial order costs time. The growing context costs
+  tokens, but an input of 200k tokens adds only seconds to a request
+  ([7-saved-runs.md](7-saved-runs.md),
+  [8-latency-references.md](8-latency-references.md)).
 
 Measured in the cancelled run ([1-cancelled-run.md](1-cancelled-run.md)): one group of 94
 candidates, a chain 44 deep, and a median input of 199k tokens against 11k.

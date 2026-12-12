@@ -7,6 +7,11 @@ The proposals are grouped by the objectives in [README.md](README.md#objectives)
 are relative to `src/mortis_engine/` unless they start with `tests/`, `docs/` or a root
 file name.
 
+The goals are in [9-goals.md](9-goals.md). Request time follows the output tokens
+([7-saved-runs.md](7-saved-runs.md)): a proposal that removes a serial step or decreases
+the output decreases the time; a proposal that only decreases the input decreases the
+cost.
+
 | ID | Proposal | Objective |
 | --- | --- | --- |
 | M1 | Save the start time and the end time of each request | Condition: measurement |
@@ -26,6 +31,7 @@ file name.
 | B2 | Candidates flow into assessment during discovery | General: barriers |
 | G1 | Higher default `concurrency` | General |
 | G2 | Separate model for a stage | General |
+| G3 | Default time budget for very large reviews | General |
 
 ## Rules that every proposal must respect
 
@@ -109,8 +115,12 @@ sequence, and each round sends the full context again (`review/engine.py:35,639-
 the cancelled run, 29 batches used 116 requests, 4 for each batch on average. Discovery
 time depends on this chain, not on `concurrency`.
 
-**State.** No concrete proposal. The prompt cache already covers about 50% of the
-discovery input. M1 must first show how long each round takes.
+**State.** No concrete proposal. This chain sets the minimum time of a small review: in
+the benchmark, a review of one batch takes a median of 4.8 minutes with no second pass
+and 11.0 minutes with it ([7-saved-runs.md](7-saved-runs.md)). The open project most
+similar to this engine has the same limit: its longest group sets the time
+([8-latency-references.md](8-latency-references.md)). M1 must first show how long each
+round takes.
 
 ## Objective 2: assessment
 
@@ -159,9 +169,10 @@ discovery input. M1 must first show how long each round takes.
 **Risk.** Duplicate findings in the report. A deterministic merge by fingerprint or
 anchor after dispatch can limit them.
 
-**Estimate.** For the cancelled run: about 3M assessment input tokens instead of 25M to
-30M. The basis is 166 candidates at a median of 11k tokens, with the measured share of
-second and third rounds.
+**Estimate.** Time: the serial groups disappear, so the cancelled run moves from 170 to
+190 minutes toward its ideal of about 40 to 54 minutes. Tokens: about 3M assessment input
+tokens instead of 25M to 30M (166 candidates at a median of 11k tokens, with the measured
+share of second and third rounds). The smaller input decreases the cost, not the time.
 
 ### A2: reject-only triage for each file
 
@@ -203,6 +214,9 @@ run without the setting does not change.
 
 **Verification.** The benchmark gives the precision at each assessment effort.
 
+**Effect on time.** Direct: less output for each request means a shorter request
+([7-saved-runs.md](7-saved-runs.md)).
+
 ### A5: verdict first
 
 **Change.** The assessment output gives the verdict before the explanation.
@@ -212,6 +226,9 @@ precision ([5-other-tools.md](5-other-tools.md)).
 
 **Constraints.** A change of the output schema changes the request digests.
 
+**Effect on time.** Direct: less output for each request means a shorter request
+([7-saved-runs.md](7-saved-runs.md)).
+
 ### A6: shared cache prefix
 
 **Change.** Put the shared sources, the diff and the rules first in the request, and the
@@ -220,8 +237,8 @@ candidate last. Use one cache key for each file, not for each candidate
 
 **Basis.** 565 cache-read tokens against 9.10M input tokens in the cancelled run.
 
-**Constraints.** The new order changes every request digest. After A1, the inputs are
-small, so the effect is smaller.
+**Constraints.** The new order changes every request digest. After A1, the inputs are small.
+The effect is on cost: prefill adds only seconds, so the time changes little.
 
 ### A7: stale-anchor check before the request
 
@@ -296,6 +313,18 @@ reservation and is not replayed.
 
 **Constraints.** Explicit provider selection: its own credential lookup and no fallback.
 `retry_assessment` checks `connection_identity` (`assessments.py:315-318`).
+
+### G3: default time budget for very large reviews
+
+**Problem.** A review of more than 32 batches has no time target ([9-goals.md](9-goals.md)).
+Every surveyed tool caps the size or the time and reports lower coverage
+([8-latency-references.md](8-latency-references.md)).
+
+**Change.** A default run deadline for very large reviews. The `timeout_seconds` setting
+exists and defaults to None (`review/settings.py:16-17`, reported).
+
+**Constraints.** The review must report partial coverage and explicit errors. It must
+never report a file as reviewed when it was not.
 
 ## Not compatible with the objectives
 
