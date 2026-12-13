@@ -97,6 +97,44 @@ the model of output tokens in [7-saved-runs.md](7-saved-runs.md).
 - Assessment uses about 3.2 of the 4 slots. The rest is the tail of each stage: the last
   candidates finish one by one.
 
+## Independent assessment on the large change
+
+Run on 2026-12-13. The 166 candidates of the cancelled run
+([1-cancelled-run.md](1-cancelled-run.md)) were assessed again with `independent/v1`,
+with no new discovery request.
+
+- Method: a copy of the run history in an isolated state directory. In the copy, the
+  assessment attempts and pinned inputs were removed and the plan was marked
+  `independent/v1`. The copy was resumed with the wheel of `5baa9d7`. Discovery was
+  replayed from the saved attempts. The original run was not changed.
+- Same connection and settings as the original run: model A, `effort = high`,
+  `concurrency = 8`, `review_sensitivity = broad`.
+
+| Value | Original run (earlier policy) | `independent/v1` |
+| --- | --- | --- |
+| Candidates assessed | 120 of 166 at the cancel | 166 of 166 |
+| Assessment time | 82 minutes or more, not finished; 134 to 153 projected | 36.6 minutes |
+| Requests in flight (of 8) | The last 65 requests one at a time | 7.7 |
+| Assessment requests | 185 | 262 |
+| Assessment tokens | 16.1M | 12.0M |
+| Tokens for each candidate | about 134K | 72.5K |
+| Median input of one request | 11K with no predecessor, 199K with more than 50 | 23.7K |
+| Largest input of one request | (not recorded) | 199K |
+| Tokens of one candidate, median and maximum | 64K and 658K | 44K and 408K |
+| Verdicts | (incomplete) | 69 confirmed, 81 rejected, 16 uncertain |
+
+- The assessment of a large change falls from a projected 134–153 minutes to 37 minutes,
+  inside the ideal time of 22 to 29 minutes plus a tail. With the 37 minutes of discovery
+  of the original run, the review would take about 75 minutes instead of the projected
+  170 to 190. The second discovery pass of that run stopped early, so a complete
+  discovery would take longer.
+- The largest input is still 199K tokens. This repository has a long history of earlier
+  reviews, and `independent/v1` still gives the related findings and candidates of
+  earlier reviews to each candidate. That history is now the main cost of a candidate.
+- The estimate before the run was 25 to 45 minutes and 3.5M to 6M tokens. The time was
+  right; the tokens were twice the estimate, because of the earlier-review history.
+- No request has unknown consumption, and no assessment failed.
+
 ## What this settles and what it does not
 
 Settled, on `dev` with model A, `effort = high` and `concurrency = 4`:
@@ -108,9 +146,8 @@ Settled, on `dev` with model A, `effort = high` and `concurrency = 4`:
 
 Not settled:
 
-- A large change. No `dev` case is near the cancelled run (66 files, 166 candidates). The
-  projection of [6-proposals.md](6-proposals.md) A1 (from 170–190 minutes toward 42–58)
-  is still not measured.
+- The quality on a large change. The large-change run above measures time and tokens; it
+  has no golden findings.
 - The holdout set (13 PRs, 216 golden TPs) and Martian. No run.
 - The default configuration, `effort = medium` and `concurrency = 2`.
 - Duplicates within one review were not counted separately. The finding counts (132 and
@@ -133,10 +170,13 @@ apply.
 
 These are proposals, not decisions.
 
-1. Merge `726e949` (request times) on its own merit. It changes no behavior.
-2. Run B2 on the holdout set and on one large change before `independent/v1` becomes the
-   default of a release.
+1. `726e949` and `5baa9d7` were merged into the local `main` on 2026-12-13, not pushed
+   and not released.
+2. Run B2 on the holdout set before `independent/v1` is part of a release.
 3. Measure the default configuration once, with request times.
-4. With these times, discovery is the larger stage. The two discovery passes and their
+4. The history of earlier reviews is the main remaining cost of a candidate on a large,
+   often-reviewed repository (largest input 199K). Supplying only the earlier findings
+   that share the candidate's site would lower it.
+5. With these times, discovery is the larger stage. The two discovery passes and their
    barrier are the next target: B2 in [6-proposals.md](6-proposals.md) (assessment during
    discovery) and the second pass that waits for all of the first pass.

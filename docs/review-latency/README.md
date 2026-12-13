@@ -296,8 +296,8 @@ See [9-goals.md](9-goals.md).
 | Objectives | Agreed on 2026-12-12, before the change of direction |
 | Criteria of the redesign | Not written. No goal exists for recall, precision or overall quality |
 | Goals in [9-goals.md](9-goals.md) | Reference only. Written for the pipeline of today. Numbers provisional |
-| Proposals in [6-proposals.md](6-proposals.md) | Reference only. Repairs of the pipeline of today. A form of A1 (independent assessment) is implemented on branch `feat/request-timing` and passed its rule on `dev`; not merged, no holdout or large-change run ([20-measured-baseline.md](20-measured-baseline.md)). The others are not decided and not implemented |
-| Measurement | Request times are saved on branch `feat/request-timing` (`726e949`), not merged. First measured baseline on `dev` ([20-measured-baseline.md](20-measured-baseline.md)) |
+| Proposals in [6-proposals.md](6-proposals.md) | Reference only. Repairs of the pipeline of today. A form of A1 (independent assessment) passed its rule on `dev` and cut the assessment of the cancelled run from a projected 134–153 minutes to 37; merged into the local `main`, not pushed or released, no holdout run ([20-measured-baseline.md](20-measured-baseline.md)). The others are not decided and not implemented |
+| Measurement | Request times are saved since `726e949`, merged into the local `main`, not pushed or released. First measured baseline on `dev` ([20-measured-baseline.md](20-measured-baseline.md)) |
 | Candidates in [13-alternatives.md](13-alternatives.md) | Candidates only. They are not in the proposals file |
 | Plan | Does not exist yet |
 
