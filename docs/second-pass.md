@@ -27,21 +27,25 @@ and provider-session identities and its own bounded evidence/validation rounds.
 It is independent of those rounds, assessment evidence expansion and output-limit
 recovery. It uses the same analysis token budget, deadline, reservations and
 connection capacity as the first pass; it does not allocate another budget.
-Unknown consumption blocks additional dispatch and resume never replays that
-attempt. Validated cached tasks resume using their original immutable inputs.
+Unknown consumption blocks additional dispatch of the stage when a token budget applies, and
+resume never replays that attempt. Without a budget, only the uncertain request's batch fails. Validated cached tasks resume using their original immutable inputs.
 
-Exact repeated allegations are removed before merging new candidates. Semantic
-duplicates and all new candidates still follow the ordinary assessment policy.
+Exact repeated allegations are removed before merging new candidates. All new candidates
+follow the ordinary assessment policy; after assessment, a new review merges confirmed findings
+that describe the same defect at nearby lines (see the README).
 First-pass findings and coverage survive second-pass failures. Such failures make
-the review partial and appear in errors and `second_pass.units`; completed file
-coverage still describes validated first-pass analysis. No failed first-pass unit
-becomes complete because of the second pass. `second_pass` is absent when disabled, and
+the review partial and appear in errors and `second_pass.units`. With `candidates` and
+`true`, completed file coverage describes validated first-pass analysis, and no failed
+first-pass unit becomes complete because of the second pass. `second_pass` is absent when disabled, and
 `second_pass.selection` is `candidates` or `parallel`, and absent for `true` (all units).
 
 With `parallel`, every batch gets a second, independent look at the same time as the first, so
 there is no wait for the whole first pass. The second look does not see the first look's
 candidates, so duplicates in other words are more common than with the sequential pass. First
-looks take slots and budget first. The same coverage and failure rules apply.
+looks take slots and budget first. A unit is covered when either look completes: if the first
+look fails and the second completes, the second look gives the coverage and candidates, the unit
+in `second_pass.units` has `first_look_error`, `errors` has a `first_look_<error>` entry, and the
+review is partial.
 
 ## Offline experiment
 

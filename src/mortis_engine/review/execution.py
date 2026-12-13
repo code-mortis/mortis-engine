@@ -22,8 +22,10 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
     A host passes its own `session` and saves each unit result when it arrives through
     `on_outcome(unit_key, outcome, discovery_pass)`. With `second_pass="parallel"` the two looks at a unit
     run concurrently: its pass-2 outcome may arrive first and may belong to a unit whose pass 1 later fails.
-    Coverage comes from pass 1 only, so use pass-2 candidates only for units whose pass 1 completed, as the
-    report does. `authorize` runs on a worker thread, possibly for
+    Either look covers a unit, as the report does: when pass 1 completed, add the new pass-2 candidates to
+    it; when pass 1 failed and pass 2 completed, the pass-2 outcome is the unit's coverage and candidates
+    (the failed pass 1 still makes the run partial). In the sequential modes coverage comes from pass 1 only.
+    `authorize` runs on a worker thread, possibly for
     several batches at once, before each source read that the model requests; `prepared` already holds
     the sources of the first request. A `ValueError` from it fails that batch as `source_unavailable`;
     raise `Cancelled` to stop the run.
@@ -253,8 +255,10 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
         second_pass = None
         if second_batches is not None:
             # Coverage comes from the first look; a second look adds candidates only to its covered units.
+            # In parallel mode either look covers a unit: a completed second look stands in for a failed first.
             units = [unit for batch in second_batches for unit in batch.units
-                     if outcomes.get(unit.key, {}).get("status") == "completed"]
+                     if outcomes.get(unit.key, {}).get("status") == "completed"
+                     or mode == "parallel" and second.get(unit.key, {}).get("status") == "completed"]
             second_pass = {"status": "completed" if units else "skipped", "units": [], "added_candidates": 0,
                            **({"selection": mode} if isinstance(mode, str) else {})}
 
@@ -264,6 +268,14 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
 
             for unit in units:
                 outcome = second.get(unit.key, {"status": "failed", "error": "incomplete_analysis"})
+                if outcomes.get(unit.key, {}).get("status") != "completed":
+                    second_pass["units"].append({"key": unit.key, "path": unit.path, "status": "completed",
+                        "first_look_error": outcomes.get(unit.key, {}).get("error", "incomplete_analysis")})
+                    second_pass["status"] = "partial"
+                    # The adopted candidates all come from the second look.
+                    second_pass["added_candidates"] += len(outcome.get("comments", []))
+                    outcomes[unit.key] = outcome
+                    continue
                 second_pass["units"].append({"key": unit.key, "path": unit.path,
                     **{key: value for key, value in outcome.items() if key != "comments"}})
                 if outcome["status"] != "completed":
@@ -281,13 +293,15 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
         status, report, comments = engine._report(plan, prepared, outcomes, tokens=usage["total_tokens"])
         if second_pass is not None:
             report["second_pass"] = second_pass
-            failures = [unit for unit in second_pass["units"] if unit["status"] != "completed"]
-            report["errors"].extend({"path": unit["path"], "message": "second_pass_" + unit["error"]}
-                                    for unit in failures)
-            if failures:
-                if status == "completed":
-                    status = report["manifest"]["terminal_state"] = "partial"
-                report["summary"]["budget_exceeded"] |= any(unit["error"] == "budget" for unit in failures)
+            # A failed look keeps the run partial, also when the other look covers its unit.
+            failed = [unit for unit in second_pass["units"] if unit["status"] != "completed" or "first_look_error" in unit]
+            for unit in failed:
+                look, error = (("first_look_", unit["first_look_error"]) if "first_look_error" in unit
+                               else ("second_pass_", unit["error"]))
+                report["errors"].append({"path": unit["path"], "message": look + error})
+                report["summary"]["budget_exceeded"] |= error == "budget"
+            if failed and status == "completed":
+                status = report["manifest"]["terminal_state"] = "partial"
         report["usage"] = usage["requests"]
         report["summary"]["reserved_tokens"] = usage["reserved_tokens"]
         return status, report, comments

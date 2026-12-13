@@ -154,13 +154,26 @@ def test_continuous_verification_order_cancellation_and_resume(verification_stag
             assert ledger["total_tokens"] is None
             assert sum(row["consumption_unknown"] for row in ledger["requests"]) == 4
 
-        monkeypatch.setattr(gateway, "send", lambda *a, **k: pytest.fail("A saved or unknown attempt was sent again"))
+        resent = []
+
+        async def again(connection, credentials, request, **kwargs):
+            index, output = response(request)
+            if index in sent:
+                pytest.fail("A saved or unknown attempt was sent again")
+            resent.append(index)
+            return Response(output=output, usage=Usage(total_tokens=10))
+
+        monkeypatch.setattr(gateway, "send", again)
         resumed = Session(CONNECTION, {}, history=history, run_id=run_id)
         result = await run(resumed, **limits)
-        assert resumed.usage() == ledger and history.attempts(run_id) == attempts
+        # Without a token budget the unknown attempts fail alone: only the never-sent finding dispatches.
+        assert resent == ([6] if cancel else [])
+        assert {key: value for key, value in history.attempts(run_id).items() if key in attempts} == attempts
+        if not cancel:
+            assert resumed.usage() == ledger and history.attempts(run_id) == attempts
         assert [row["finding_id"] for row in rows(result)] == [finding["id"] for finding in original["findings"]]
         assert [row["verdict"] for row in rows(result)] == [
-            "fixed" if not cancel or index in {1, 4} else "uncertain" for index in range(7)]
+            "fixed" if not cancel or index in {1, 4, 6} else "uncertain" for index in range(7)]
         assert result["status"] == ("partial" if cancel else "completed")
         if not cancel:
             assert {key: value for key, value in result.items() if key != "generated_at"} == {
@@ -170,7 +183,7 @@ def test_continuous_verification_order_cancellation_and_resume(verification_stag
             assert all(row["state"] == ("open" if cancel else "resolved") for row in result["findings"])
         if kind == "review":
             assert [row["status"] for row in result["history"]] == [
-                "resolved" if not cancel or index in {1, 4} else "open" for index in range(7)]
+                "resolved" if not cancel or index in {1, 4, 6} else "open" for index in range(7)]
 
     with History(repo) as history:
         run_id = history.begin(kind, "main", {"triage_versions": {}})

@@ -147,6 +147,10 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_assessment_order_policy"] = (saved.get("assessment_order_policy") if saved
                                                    else new["_assessment_order_policy"])
             workflows.assessment_order_policy(options)
+            # Saved runs without the marker keep every confirmed finding of a duplicate defect.
+            options["_finding_merge_policy"] = (saved.get("finding_merge_policy") if saved
+                                                else new["_finding_merge_policy"])
+            workflows.finding_merge_policy(options)
             options["_final_repair_policy"] = saved.get("final_repair_policy") if saved else new["_final_repair_policy"]
             if options["_final_repair_policy"] not in {None, engine.FINAL_REPAIR_POLICY}:
                 raise ValueError("The saved final repair policy is unsupported.")
@@ -231,6 +235,7 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "review_scope_policy": options["_review_scope_policy"],
                     "assessment_history_policy": options["_assessment_history_policy"],
                     "assessment_order_policy": options["_assessment_order_policy"],
+                    "finding_merge_policy": options["_finding_merge_policy"],
                     "discovery_result_policy": options["_discovery_result_policy"],
                     "validation_recovery_policy": options["_validation_recovery_policy"],
                     "final_repair_policy": options["_final_repair_policy"],

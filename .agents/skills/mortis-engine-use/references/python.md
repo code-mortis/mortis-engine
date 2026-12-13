@@ -146,7 +146,11 @@ other statuses carry over).
 A host that plans its own runs takes the policy markers of a new run from
 `mortis_engine.review.run_policy.new_run(review_sensitivity=..., second_pass=..., compares=...)`,
 the same function `mortis review` uses. Save the returned options with the run and
-pass them back on resume; a saved run keeps its own policies after an upgrade.
+pass them back on resume; a saved run keeps its own policies after an upgrade. The markers
+include `_assessment_order_policy` and `_finding_merge_policy`; a host that drops them resumes
+with the earlier assessment order and no duplicate merge. With `second_pass = "parallel"`,
+`execution.execute` can deliver pass 2 before pass 1 for a unit, and pass 2 covers the unit
+when pass 1 fails.
 `mortis_engine.security.check_new_secret(value, name)` applies the 8-character
 minimum to a credential before the host saves it.
 

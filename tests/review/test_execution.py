@@ -185,6 +185,40 @@ def test_unknown_usage_retains_reservation_and_stops_repair(monkeypatch):
     assert report["errors"][0]["message"] == "usage_unknown"
 
 
+@pytest.mark.parametrize("budget", [None, 1000000])
+def test_unknown_consumption_fails_only_its_batch_without_a_token_budget(monkeypatch, budget):
+    calls = []
+
+    async def send(connection, credentials, request, **kwargs):
+        calls.append(json.loads(request.messages[0].content)["assigned_units"][0]["path"])
+        if len(calls) == 1:
+            raise InferenceError("timeout", "Dispatched request timed out", consumption_unknown=True)
+        return final(request)
+
+    monkeypatch.setattr(gateway, "send", send)
+    session = Session(CONNECTION, {})
+    options = {**OPTIONS, "token_budget": budget}
+    first = engine.run(None, {}, plan(3), CONNECTION, options, {}, session=session)
+    state, report, _ = first
+    assert state == ("partial" if budget is None else "failed")
+    errors = {unit["path"]: unit.get("error") for unit in report["units"]}
+    if budget is None:
+        # Later requests of the stage still dispatch; only the uncertain request's batch fails.
+        assert calls == ["app0.py", "app1.py", "app2.py"]
+        assert errors == {"app0.py": "timeout", "app1.py": None, "app2.py": None}
+    else:
+        # Under a token budget the remaining capacity is unknown, so the stage stops.
+        assert calls == ["app0.py"]
+        assert errors == {"app0.py": "timeout", "app1.py": "usage_unknown", "app2.py": "usage_unknown"}
+    uncertain, = [row for row in report["usage"] if row["consumption_unknown"]]
+    assert uncertain["code"] == "timeout" and uncertain["status"] == "failed"
+    assert report["summary"]["total_tokens"] is None
+    assert report["summary"]["reserved_tokens"] == uncertain["reserved_tokens"] + 10 * (len(calls) - 1)
+    # A resume replays every saved attempt; the uncertain request is never sent again.
+    assert engine.run(None, {}, plan(3), CONNECTION, options, {}, session=session) == first
+    assert len(calls) == (3 if budget is None else 1)
+
+
 def test_known_output_limit_recovers_once_and_accounts_original_request(monkeypatch):
     calls = []
 

@@ -178,7 +178,10 @@ class Session:
             raise InferenceError("deadline", "The stage deadline has expired.", consumption_unknown=False)
         rows = [row for _, row, _ in self.records.values() if row["stage"] == stage or
                 stage.startswith("security_") and row["stage"].startswith("security_")]
-        if any(row["consumption_unknown"] and row["status"] != "running" for row in rows):
+        # Without a token limit an uncertain request only keeps its own reservation; it cannot make the
+        # remaining capacity unknown, so it fails alone and other requests of the stage still dispatch.
+        if ((budget is not None or self.scan_budget is not None)
+                and any(row["consumption_unknown"] and row["status"] != "running" for row in rows)):
             raise InferenceError("usage_unknown", "An earlier request has unknown token usage.", consumption_unknown=False)
 
         def remaining(charges):

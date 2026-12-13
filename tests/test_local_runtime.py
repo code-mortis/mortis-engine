@@ -54,15 +54,26 @@ def test_durable_replay_reuses_sanitized_result_under_exclusive_owner(local, mon
 
 
 def test_dead_attempt_keeps_reservation_and_never_resends(local, monkeypatch):
-    monkeypatch.setattr(gateway, "send", lambda *a, **kw: pytest.fail("Unknown dispatch repeated"))
+    sent = []
+
+    async def send(connection, credentials, request, **kwargs):
+        sent.append(request)
+        return Response(output={"value": "ok"}, usage=Usage(total_tokens=10))
+
+    monkeypatch.setattr(gateway, "send", send)
     with History(local) as history:
         run_id = history.begin("verify", "HEAD", {})
         history.start_attempt(run_id, {"task_key": "lost", "stage": "verification", "reserved_tokens": 20000,
                               "status": "running", "usage": {}, "consumption_unknown": True}, "hash")
         session = Session(CONNECTION, {}, history=history, run_id=run_id)
+        # Under a token budget the remaining capacity is unknown, so the stage dispatches nothing more.
         with pytest.raises(InferenceError, match="unknown"):
-            asyncio.run(ask(session, "later"))
-        assert session.usage()["total_tokens"] is None and session.usage()["reserved_tokens"] == 20000
+            asyncio.run(ask(session, "later", token_budget=100000))
+        assert sent == [] and session.usage()["reserved_tokens"] == 20000
+        # Without one the uncertain request fails alone and keeps its reservation; later requests dispatch.
+        assert asyncio.run(ask(session, "later")) == {"value": "ok"}
+        assert len(sent) == 1 and session.records["verification", "lost"][1]["code"] == "interrupted"
+        assert session.usage()["total_tokens"] is None and session.usage()["reserved_tokens"] == 20010
 
 
 def test_stage_budget_and_repair_need_known_tokens(monkeypatch):
@@ -116,7 +127,7 @@ def test_uncapped_output_reserves_remaining_budget_and_serializes_concurrent_req
     assert session.usage()["total_tokens"] == 400
 
 
-def test_uncapped_output_replay_and_unknown_usage_still_block_new_dispatch(local, monkeypatch):
+def test_uncapped_output_replay_and_unknown_usage_block_new_dispatch_only_under_a_budget(local, monkeypatch):
     calls = []
 
     async def send(connection, credentials, request, **kwargs):
@@ -133,8 +144,10 @@ def test_uncapped_output_replay_and_unknown_usage_still_block_new_dispatch(local
         session = Session(CONNECTION, {}, history=history, run_id=run_id)
         assert asyncio.run(ask(session, max_output_tokens=0)) == {"value": "ok"}
         with pytest.raises(InferenceError, match="unknown token usage"):
-            asyncio.run(ask(session, "second", max_output_tokens=0))
+            asyncio.run(ask(session, "second", max_output_tokens=0, token_budget=100000))
         assert calls == [0] and session.usage()["total_tokens"] is None
+        assert asyncio.run(ask(session, "second", max_output_tokens=0)) == {"value": "ok"}
+        assert calls == [0, 0] and session.usage()["total_tokens"] is None
 
 
 def test_uncapped_request_cannot_dispatch_after_total_budget_is_consumed(monkeypatch):

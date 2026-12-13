@@ -83,6 +83,9 @@ def test_second_pass_cannot_reset_budget_unknown_usage_or_deadline(monkeypatch, 
     budget = gateway.reservation(CONNECTION, batch.request) + batch.request.max_output_tokens
     if reason == "budget":
         options["token_budget"] = budget
+    if reason == "usage_unknown":
+        # Unknown consumption stops the stage only under a token budget.
+        options["token_budget"] = 1000000
 
     async def send(connection, credentials, request, **kwargs):
         calls.append(request)

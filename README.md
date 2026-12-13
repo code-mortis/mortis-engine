@@ -99,9 +99,17 @@ Analysis, assessment and fix verification start the next eligible task as soon a
 slot opens. A new review assesses each candidate against the findings and candidates of
 earlier reviews only, never against the other candidates or findings of the same review,
 so related candidates do not wait for each other. A candidate that repeats a finding of an
-earlier review keeps that finding's ID. Within one review, only exact repeats become one
+earlier review keeps that finding's ID. Within one review, exact repeats become one
 finding: confirmed candidates with the same path, line range, text, quoted code, source
-revision and suggestion. Other duplicates of one defect are reported separately. Reviews started with an earlier version resume with
+revision and suggestion. After assessment, a new review also sends one request for each
+cluster of two or more confirmed findings of the review in one file, where each finding is
+within 5 lines of another. The request carries only the findings' text, lines, severity,
+category and evidence ranges, no source, and asks which describe the same defect; when unsure,
+the model keeps them apart, and a group can only join findings of its cluster. The finding with
+the highest severity stays (the first one on a tie), and the candidate rows of the others get
+`duplicate_of` with the kept finding's ID. The requests use the assessment stage, budget and concurrency.
+If one fails or returns an invalid answer, the review keeps all findings of that cluster,
+adds a `stage_errors` entry with the stage `deduplication` and the path, and is partial. Reviews started with an earlier version resume with
 their original order, in which related candidates wait for the earlier result to enter
 the assessment history; security scans keep that order. Evidence followups for one finding and deterministic scanner checks each run
 sequentially. Verification retains report order.
@@ -317,11 +325,15 @@ nominated a candidate (`--second-pass=candidates`). `--second-pass` (or `--secon
 every reviewed unit, and `--second-pass=off` disables the pass. `--second-pass=parallel` gives every
 batch a second, independent look at the same time as the first, with no wait for the first pass: the
 second look gets the same request, under its own task key, and does not see the first look's
-candidates. First looks take connection slots and budget before second looks. Coverage still comes
-from the first look, candidates are merged by unit, and a failed second look makes the review partial
-with a `second_pass_<error>` entry in `errors`. The report sets `second_pass.selection` to
-`"parallel"`. Because the looks do not see each other, the same defect can come back as two candidates
-with different wording; only exact repeats merge. `[review].second_pass` accepts
+candidates. First looks take connection slots and budget before second looks. A unit is covered when
+either look completes: if the first look fails and the second completes, the second look's result
+gives the coverage and candidates, and the report adds `first_look_error` to the unit in
+`second_pass.units` and a `first_look_<error>` entry in `errors`, sets `second_pass.status` to
+`partial` and counts the adopted candidates in `added_candidates`. When both complete, candidates are
+merged by unit. Any failed look makes the review partial (`second_pass_<error>` for a second look).
+The report sets `second_pass.selection` to `"parallel"`. Because the looks do not see each other, the
+same defect can come back as two candidates in other words; the duplicate merge after assessment
+groups them. `[review].second_pass` accepts
 `"candidates"`, `"parallel"`, `true` and `false`. A review with `--incremental` or `--skip-unchanged` runs no second
 pass unless you select one, and a selected second pass uses the full comparison. `mortis config show`
 prints `"second_pass": null` when the repository does not set it. The pass about doubles
@@ -437,7 +449,11 @@ retry reuses a saved provider response when available.
 
 Retries have their own invocation deadline and assessment budget, with usage recorded
 separately and cumulatively across the candidate's attempts. Unknown token consumption
-blocks a retry and retains its reservation. Changed connections or missing original
+blocks a retry and retains its reservation. Within a run, a request with unknown consumption
+fails its own batch, candidate or summary, keeps its reservation and is never sent again. It
+stops the other requests of its stage only when a token budget applies (the stage budget or a
+scan budget), because the remaining budget is then unknown; without a budget, the other
+requests continue and the run is partial. Changed connections or missing original
 evidence also block dispatch. Older runs without saved assessment inputs remain readable
 but cannot be retried through this command. Original reports, coverage and grades stay
 available through `mortis runs RUN_ID`.
@@ -712,7 +728,8 @@ A host can also run the workflows themselves on its own jobs and storage:
   candidate. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
   result arrives. With `second_pass = "parallel"`, a pass-2 result can arrive before the pass-1
   result of the same unit, and its unit can still fail in pass 1. Key saved results by unit and
-  pass, and use pass-2 candidates only for units whose pass 1 completed. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
+  pass. A unit is covered when either pass completes; when pass 1 fails and pass 2 completes, the
+  pass-2 result is the unit's coverage and candidates. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
   and verification; `event["stage"]` tells them apart. `execute(authorize=...)` runs on a worker thread
   before each source read that the model requests.
 - **Host inputs.** `planning.plan_review(rules=..., instructions_for=..., batch_by_file=...)`,

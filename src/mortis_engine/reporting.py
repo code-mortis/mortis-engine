@@ -83,7 +83,9 @@ def _candidate(row):
     result = row.get("result") or {}
     return {**{key: row[key] for key in ("id", "status", "error") if key in row},
             **{key: source[key] for key in ("path", "title", "start_line", "end_line") if key in source},
-            **{key: result[key] for key in ("verdict", "finding_id", "relationship", "explanation") if key in result}}
+            **{key: result[key] for key in ("verdict", "finding_id", "relationship", "explanation") if key in result},
+            # The reported finding of the row, also when it merged into another finding.
+            **{key: row[key] for key in ("finding_id", "duplicate_of") if row.get(key)}}
 
 
 def markdown(report) -> str:

@@ -69,35 +69,63 @@ def test_both_looks_run_without_a_barrier_and_merge_new_candidates(monkeypatch):
     assert progress[-1]["completed_units"] == 1 and progress[-1]["active_paths"] == []
 
 
-def test_a_failed_second_look_keeps_first_look_coverage_and_reports_each_pass(monkeypatch):
+def test_either_look_covers_a_unit_and_each_failed_look_is_reported(monkeypatch):
+    failing = {("app0.py", True), ("app1.py", False), ("app3.py", False), ("app3.py", True)}
+
     async def send(connection, credentials, request, **kwargs):
         path = json.loads(request.messages[0].content)["assigned_units"][0]["path"]
-        if (path, second(request)) in {("app0.py", True), ("app1.py", False)}:
-            raise InferenceError("auth", "Fixture failure", consumption_unknown=False)
+        if (path, second(request)) in failing:
+            raise InferenceError("budget" if path == "app1.py" else "auth", "Fixture failure",
+                                 consumption_unknown=False)
         response = final(request)
         if second(request):
             response.output["findings"] = [draft_finding(request)]
         return response
 
     monkeypatch.setattr(gateway, "send", send)
-    value, outcomes = plan(3), []
+    value, outcomes = plan(4), []
     status, raw, candidates = execution.execute(
         None, {}, value, engine.prepare_batches(value, CONNECTION, PARALLEL, {}), {},
         on_outcome=lambda key, outcome, discovery: outcomes.append(
             (key, outcome.get("error", outcome["status"]), discovery)))
     assert status == "partial"
-    assert sorted(outcomes) == [("unit-0", "auth", 2), ("unit-0", "completed", 1), ("unit-1", "auth", 1),
-                                ("unit-1", "completed", 2), ("unit-2", "completed", 1), ("unit-2", "completed", 2)]
+    assert sorted(outcomes) == [("unit-0", "auth", 2), ("unit-0", "completed", 1), ("unit-1", "budget", 1),
+                                ("unit-1", "completed", 2), ("unit-2", "completed", 1), ("unit-2", "completed", 2),
+                                ("unit-3", "auth", 1), ("unit-3", "auth", 2)]
     coverage = raw["manifest"]["coverage"]
-    assert [row["path"] for row in coverage["completed"]] == ["app0.py", "app2.py"]
-    assert [row["path"] for row in coverage["failed"]] == ["app1.py"]
-    # A unit without first-look coverage keeps no second-look candidate and no second-pass entry.
-    assert [item["path"] for item in candidates] == ["app2.py"]
-    assert raw["second_pass"]["status"] == "partial" and raw["second_pass"]["added_candidates"] == 1
-    assert [(unit["path"], unit["status"]) for unit in raw["second_pass"]["units"]] == [
-        ("app0.py", "failed"), ("app2.py", "completed")]
-    assert {(row["path"], row["message"]) for row in raw["errors"]} == {
-        ("app1.py", "auth"), ("app0.py", "second_pass_auth")}
+    # A completed second look covers a unit whose first look failed; a unit with both looks failed stays failed.
+    assert [row["path"] for row in coverage["completed"]] == ["app0.py", "app1.py", "app2.py"]
+    assert [row["path"] for row in coverage["failed"]] == ["app3.py"]
+    assert [item["path"] for item in candidates] == ["app1.py", "app2.py"]
+    assert {unit["key"]: unit["status"] for unit in raw["units"]} == {
+        "unit-0": "completed", "unit-1": "completed", "unit-2": "completed", "unit-3": "failed"}
+    # The adopted second-look candidate of app1.py counts as added.
+    assert raw["second_pass"]["status"] == "partial" and raw["second_pass"]["added_candidates"] == 2
+    assert raw["second_pass"]["units"] == [
+        {"key": "unit-0", "path": "app0.py", "status": "failed", "error": "auth"},
+        {"key": "unit-1", "path": "app1.py", "status": "completed", "first_look_error": "budget"},
+        {"key": "unit-2", "path": "app2.py", "status": "completed"}]
+    assert [(row["path"], row["message"]) for row in raw["errors"]] == [
+        ("app3.py", "auth"), ("app0.py", "second_pass_auth"), ("app1.py", "first_look_budget")]
+    assert raw["summary"]["budget_exceeded"] is True
+
+
+def test_an_adopted_second_look_leaves_the_second_pass_partial(monkeypatch):
+    async def send(connection, credentials, request, **kwargs):
+        if not second(request):
+            raise InferenceError("timeout", "Dispatched request timed out", consumption_unknown=True)
+        response = final(request)
+        response.output["findings"] = [draft_finding(request)]
+        return response
+
+    monkeypatch.setattr(gateway, "send", send)
+    status, raw, candidates = engine.run(None, {}, plan(), CONNECTION, PARALLEL, {})
+    assert status == "partial" and len(candidates) == 1
+    assert [row["path"] for row in raw["manifest"]["coverage"]["completed"]] == ["app0.py"]
+    assert raw["second_pass"] == {"status": "partial", "added_candidates": 1, "selection": "parallel", "units": [
+        {"key": "unit-0", "path": "app0.py", "status": "completed", "first_look_error": "timeout"}]}
+    assert raw["errors"] == [{"path": "app0.py", "message": "first_look_timeout"}]
+    assert raw["summary"]["total_tokens"] is None
 
 
 def test_resumed_parallel_run_replays_both_looks_without_dispatch(repo, monkeypatch):

@@ -207,7 +207,8 @@ effort, concurrency, graph, limit, `--discard-invalid` and branch comparison fla
 resume. Retry an assessment only when its listing says it is eligible; it uses
 the original evidence and saves a separate `mortis.assessment/v1` result without
 repeating analysis, Trivy or summaries. Unknown consumption retains its
-reservation and blocks retry. If history reports unknown dispatched usage,
+reservation and blocks retry. In a run without a token budget it fails only its own
+batch or candidate; with a budget it stops its stage. If history reports unknown dispatched usage,
 changed connections, stale decisions or missing evidence, report the blocker;
 do not loop, delete state, clear reservations or start a duplicate run to bypass it.
 

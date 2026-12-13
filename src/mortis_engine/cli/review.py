@@ -171,7 +171,8 @@ def render(result):
     for item in result["errors"]:
         lines.append(f"Incomplete: {item['path']} — {item['message']}")
     for error in result.get("stage_errors", []):
-        lines.append(f"Incomplete {error['stage']}: {error['error']}")
+        lines.append(f"Incomplete {error['stage']}: " + (f"{error['path']} — " if error.get("path") else "")
+                     + error["error"])
     for finding in result["findings"]:
         lines.extend(["", f"[{finding['severity']}] {finding['path']}:{finding['start_line']}-{finding['end_line']}",
                       *terminal_block(finding["content"]), f"Trigger: {finding['trigger']}",

@@ -181,10 +181,22 @@ def test_assessment_dispatch_and_resume(assessment_stage, monkeypatch, mode):
         ids = {row["candidate"][label]: identity for identity, row in pinned.items()}
         if not legacy:
             assert ids["L"] in pinned[ids["D"]]["predecessors"]
-        monkeypatch.setattr(gateway, "send", lambda *a, **k: pytest.fail("An assessment attempt was dispatched twice"))
+        resent = []
+
+        async def again(connection, credentials, request, **kwargs):
+            name, output = response(request)
+            if name in sent:
+                pytest.fail("An assessment attempt was dispatched twice")
+            resent.append(name)
+            return Response(output=output, usage=Usage(total_tokens=10))
+
+        monkeypatch.setattr(gateway, "send", again)
         resumed = Session(CONNECTION, {}, history=history, run_id=run_id)
         result = await run(resumed, lambda event: None, continuous=not legacy)
-        assert resumed.usage() == usage
+        # Without a token budget the unknown attempt fails alone: only never-sent candidates dispatch.
+        assert sorted(name for name in resent if name) == (["D", "I"] if legacy else [])
+        if not legacy:
+            assert resumed.usage() == usage
         after = history.assessment_inputs(run_id)
         assert {identity: after[identity] for identity in pinned} == pinned
         return result
@@ -197,8 +209,9 @@ def test_assessment_dispatch_and_resume(assessment_stage, monkeypatch, mode):
     assert [row["position"] for row in candidates] == list(range(6))
     assert result["status"] == ("partial" if interrupted else "completed")
     if legacy and interrupted:
-        assert [c["status"] for c in candidates] == ["completed"] * 3 + ["failed"] * 3
-        assert len(result["findings"]) == 3
+        # Only the candidate whose request has unknown consumption stays failed.
+        assert [c["status"] for c in candidates] == ["completed"] * 3 + ["failed"] + ["completed"] * 2
+        assert len(result["findings"]) == 4
         return
     assert candidates[0]["result"] and candidates[4]["result"], [c.get("error") for c in candidates]
     assert candidates[0]["result"]["verdict"] == candidates[4]["result"]["verdict"] == "confirmed"

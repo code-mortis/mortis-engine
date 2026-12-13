@@ -205,10 +205,10 @@ def test_only_a_dispatched_failure_blocks_the_next_analysis_task(monkeypatch, co
         session = workflow.Session(connection, {})
         request = Request(messages=[Message(role="user", content="fixture")], max_output_tokens=256)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            async def task(key):
+            async def task(key, budget=None):
                 # Leave less than the retry backoff to settle the first attempt independently.
                 return await session.send("analysis", key, request, client=client, timeout_at=time.monotonic() + 0.9,
-                                          token_budget=None, stopped=lambda: False, accept=lambda value: value.content)
+                                          token_budget=budget, stopped=lambda: False, accept=lambda value: value.content)
 
             with pytest.raises(llm_http.InferenceError) as error:
                 await task("first")
@@ -217,8 +217,9 @@ def test_only_a_dispatched_failure_blocks_the_next_analysis_task(monkeypatch, co
             assert first["code"] == code
             assert first["consumption_unknown"] == (code == "transport")
             if code == "transport":
+                # Unknown consumption blocks the stage only under a token budget.
                 with pytest.raises(llm_http.InferenceError) as next_error:
-                    await task("second")
+                    await task("second", budget=100000)
                 assert next_error.value.code == "usage_unknown"
                 assert len(lookups) == 1 and session.usage()["total_tokens"] is None
                 assert session.usage()["reserved_tokens"] == first["reserved_tokens"] > 0
