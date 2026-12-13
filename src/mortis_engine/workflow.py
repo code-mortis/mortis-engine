@@ -133,9 +133,12 @@ class Session:
                                  retryable=row.get("retryable", False), retry_after=row.get("retry_after"))
         if stopped() or time.monotonic() >= until:
             raise InferenceError("deadline", "The stage deadline has expired.", consumption_unknown=False)
+        # Wall-clock times, so requests of different processes and resumed runs share one timeline.
+        queued_at = round(time.time(), 3)
         while True:
             try:
-                return await self._admit(stage, key, request, client, until, budget, stopped, accept, digest)
+                return await self._admit(stage, key, request, client, until, budget, stopped, accept, digest,
+                                         queued_at)
             except _BudgetReserved as exc:
                 # Release connection capacity before waiting for the reservation to settle.
                 try:
@@ -143,7 +146,7 @@ class Session:
                 except InferenceError as stopped_wait:
                     raise InferenceError(stopped_wait.code, str(stopped_wait), consumption_unknown=False) from stopped_wait
 
-    async def _admit(self, stage, key, request, client, until, budget, stopped, accept, digest):
+    async def _admit(self, stage, key, request, client, until, budget, stopped, accept, digest, queued_at):
         waiting = False
 
         def queued():
@@ -160,7 +163,8 @@ class Session:
                 self.active_requests += 1
                 try:
                     self.report_capacity()
-                    return await self._dispatch(stage, key, request, client, until, budget, stopped, accept, digest)
+                    return await self._dispatch(stage, key, request, client, until, budget, stopped, accept, digest,
+                                                queued_at)
                 finally:
                     self.active_requests -= 1
                     self.report_capacity()
@@ -169,7 +173,7 @@ class Session:
                 self.waiting_requests -= 1
                 self.report_capacity()
 
-    async def _dispatch(self, stage, key, request, client, until, budget, stopped, accept, digest):
+    async def _dispatch(self, stage, key, request, client, until, budget, stopped, accept, digest, queued_at):
         if stopped() or time.monotonic() >= until:
             raise InferenceError("deadline", "The stage deadline has expired.", consumption_unknown=False)
         rows = [row for _, row, _ in self.records.values() if row["stage"] == stage or
@@ -209,7 +213,8 @@ class Session:
             amount = available
         # No awaits between admission, reservation and the durable dispatch marker.
         row = {"task_key": key, "stage": stage, "reserved_tokens": amount, "usage": {},
-               "consumption_unknown": True, "status": "running"}
+               "consumption_unknown": True, "status": "running", "queued_at": queued_at,
+               "started_at": round(time.time(), 3)}
         if request.max_output_tokens == 0:
             row["output_unbounded"] = True
         if self.history:
@@ -237,6 +242,7 @@ class Session:
             row.update(status="failed", code="interrupted")
             raise
         finally:
+            row["finished_at"] = round(time.time(), 3)
             if self.history:
                 self.history.settle(self.run_id, row, result)
             self.records[stage, key] = (digest, row, encode(result) if result is not None else None)

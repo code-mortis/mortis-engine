@@ -142,6 +142,43 @@ def test_cached_results_need_no_slot_and_waiting_rechecks_budget(monkeypatch):
     assert len(session.records) == 1
 
 
+def test_request_records_keep_admission_wait_and_duration(tmp_path, monkeypatch):
+    async def send(*args, **kwargs):
+        await asyncio.sleep(0.02)
+        return Response(usage=Usage(total_tokens=1))
+
+    async def fail(*args, **kwargs):
+        raise InferenceError("provider_error", "fixture", consumption_unknown=False)
+
+    monkeypatch.setattr(gateway, "send", send)
+    repo = tmp_path / "repository"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    with History(repo) as history:
+        session = Session(CONNECTION, {}, history=history, run_id="timing")
+        with ExitStack() as stack:
+            occupy(CONNECTION, stack)
+
+            async def run():
+                task = asyncio.create_task(call(session))
+                while not session.waiting_requests:
+                    await asyncio.sleep(0)
+                await asyncio.sleep(0.05)
+                stack.close()
+                return await task
+
+            assert asyncio.run(run()) == {"ok": True}
+        monkeypatch.setattr(gateway, "send", fail)
+        with pytest.raises(InferenceError):
+            asyncio.run(call(session, "failed"))
+        rows = {row["task_key"]: row for row in session.usage()["requests"]}
+        done, failed = rows["one"], rows["failed"]
+        assert done["started_at"] - done["queued_at"] >= 0.04
+        assert done["finished_at"] - done["started_at"] >= 0.015
+        assert failed["status"] == "failed" and failed["queued_at"] <= failed["started_at"] <= failed["finished_at"]
+        # The times survive in the saved attempt that a resumed run reads.
+        assert Session(CONNECTION, {}, history=history, run_id="timing").usage()["requests"] == session.usage()["requests"]
+
+
 @pytest.mark.parametrize("protocol", ["openai", "anthropic-bedrock"])
 def test_repeated_cancellation_holds_slot_until_transport_cleanup_and_retains_unknown_usage(protocol, monkeypatch):
     connection = {**CONNECTION, "protocol": protocol}

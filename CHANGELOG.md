@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Each model request record has three new fields: `queued_at`, when the request started to wait for a connection slot or a token budget; `started_at`, when it was sent; and `finished_at`, when it settled. They are Unix times in seconds, so the records of resumed runs and of different processes share one timeline. The records appear in the report `usage` and in the saved run history. A request left running by a process that stopped has no `finished_at`. Records saved before this version have none of the three fields. Other fields do not change.
+
 ## 0.1.21 - 2026-12-12
 
 - A review report has four new fields for hosts that publish it, such as Mortis Action: `open_findings`, `earlier_open_findings`, `fully_covered` and `verified_fixes`. They give the open findings with their severity, including earlier findings that are still open, whether the review covered every selected file, and the earlier findings that a verified fix resolved. Before, a host had to derive them from `findings`, `history` and `coverage`. Other fields do not change.
