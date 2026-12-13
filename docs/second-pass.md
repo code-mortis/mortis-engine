@@ -5,7 +5,8 @@ at least one candidate. This is the `candidates` selection, and it is the defaul
 `mortis review --second-pass=candidates` selects it explicitly.
 `mortis review --second-pass` (or `--second-pass=all`) revisits every reviewed unit, and
 `--second-pass=off` disables the pass. The trusted committed configuration can set
-`[review].second_pass` to `"candidates"`, `true` (every reviewed unit, as `all`) or `false`
+`[review].second_pass` to `"candidates"`, `"parallel"` (an independent look at the same time as the
+first), `true` (every reviewed unit, as `all`) or `false`
 (no pass, as `off`); it has no `"all"` or `"off"` string. Python callers can supply
 the same value in `overrides`. A review with `incremental` or `skip_unchanged` runs no
 second pass unless one is selected, because a second pass needs the full comparison.
@@ -35,7 +36,12 @@ First-pass findings and coverage survive second-pass failures. Such failures mak
 the review partial and appear in errors and `second_pass.units`; completed file
 coverage still describes validated first-pass analysis. No failed first-pass unit
 becomes complete because of the second pass. `second_pass` is absent when disabled, and
-`second_pass.selection` is absent unless the selection is `candidates`.
+`second_pass.selection` is `candidates` or `parallel`, and absent for `true` (all units).
+
+With `parallel`, every batch gets a second, independent look at the same time as the first, so
+there is no wait for the whole first pass. The second look does not see the first look's
+candidates, so duplicates in other words are more common than with the sequential pass. First
+looks take slots and budget first. The same coverage and failure rules apply.
 
 ## Offline experiment
 

@@ -168,7 +168,8 @@ def test_cli_preview_does_not_select_a_profile(repo, monkeypatch, capsys, output
             assert text in out.out
 
 
-@pytest.mark.parametrize("flag", ["--connection=example", "--resume=example", "--graph", "--output=preview.json", "--progress", "--concurrency=2", "--second-pass"])
+@pytest.mark.parametrize("flag", ["--connection=example", "--resume=example", "--graph", "--output=preview.json", "--progress", "--concurrency=2", "--second-pass",
+                                  "--context-package", "--no-context-package"])
 def test_cli_preview_rejects_runtime_options_before_connection_loading(repo, monkeypatch, capsys, flag):
     monkeypatch.setattr(config, "load", lambda: pytest.fail("Invalid preview read a profile"))
     assert cli.main(["review", "--preview", flag]) == 1

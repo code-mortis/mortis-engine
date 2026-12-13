@@ -314,14 +314,36 @@ See [symbol search limits](docs/review-improvements/3-symbol-search.md).
 After the first analysis, a second discovery pass searches for additional candidates through the
 same analysis budget and normal assessment. By default it revisits only units whose first pass
 nominated a candidate (`--second-pass=candidates`). `--second-pass` (or `--second-pass=all`) revisits
-every reviewed unit, and `--second-pass=off` disables the pass. `[review].second_pass` accepts
-`"candidates"`, `true` and `false`. A review with `--incremental` or `--skip-unchanged` runs no second
+every reviewed unit, and `--second-pass=off` disables the pass. `--second-pass=parallel` gives every
+batch a second, independent look at the same time as the first, with no wait for the first pass: the
+second look gets the same request, under its own task key, and does not see the first look's
+candidates. First looks take connection slots and budget before second looks. Coverage still comes
+from the first look, candidates are merged by unit, and a failed second look makes the review partial
+with a `second_pass_<error>` entry in `errors`. The report sets `second_pass.selection` to
+`"parallel"`. Because the looks do not see each other, the same defect can come back as two candidates
+with different wording; only exact repeats merge. `[review].second_pass` accepts
+`"candidates"`, `"parallel"`, `true` and `false`. A review with `--incremental` or `--skip-unchanged` runs no second
 pass unless you select one, and a selected second pass uses the full comparison. `mortis config show`
 prints `"second_pass": null` when the repository does not set it. The pass about doubles
 token use and review time. Resume retains the saved choice, and a run saved before this default keeps
 no second pass. A failed second pass preserves validated first-pass results and reports incomplete analysis.
 See [the measurements](docs/second-pass.md) for limits and live results. The offline replay suite and
 recorded results are in the companion `mortis-benchmarks` project.
+
+`--context-package` (or `[review].context_package = true`) adds related files of the reviewed
+revision to each discovery request, chosen without the model and without running anything: the
+nearest package or build manifest of each changed file (`package.json`, `pyproject.toml`,
+`setup.cfg`, `setup.py`, `*.gemspec`, `Gemfile`, `Cargo.toml`, `go.mod`, `pom.xml`, `build.gradle`,
+`tsconfig.json`), the files that a changed file imports with a relative Python, JavaScript or
+TypeScript import or a Ruby `require_relative`, and test support (`conftest.py` and helper or setup
+files for a changed test, the test of a changed source file by name). The files follow the same file
+policy and redaction as other context and are limited to 24 KiB for each batch, in that order. The
+model can cite them as evidence but cannot report findings in them. Manifests such as `go.mod` and
+`setup.cfg` are unsupported source unless the repository rules include them. If a request does not fit the provider
+context, the package is dropped before the graph. The report lists each dropped package in
+`context_package_omissions` with the reason `provider_context_limit` or `unavailable` (a Git error,
+timeout or a tree too large to list). `--no-context-package` turns it off for one run. The setting is
+off by default; `--preview` rejects both flags.
 
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.
 
@@ -688,7 +710,9 @@ A host can also run the workflows themselves on its own jobs and storage:
 - **Units.** `workflows.verify_finding(repo, env, finding, original_sha, head_sha, options, session)` and
   `workflows.assess_candidate(repo, env, run, candidate, previous, session)` run one finding or one
   candidate. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
-  result arrives. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
+  result arrives. With `second_pass = "parallel"`, a pass-2 result can arrive before the pass-1
+  result of the same unit, and its unit can still fail in pass 1. Key saved results by unit and
+  pass, and use pass-2 candidates only for units whose pass 1 completed. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
   and verification; `event["stage"]` tells them apart. `execute(authorize=...)` runs on a worker thread
   before each source read that the model requests.
 - **Host inputs.** `planning.plan_review(rules=..., instructions_for=..., batch_by_file=...)`,

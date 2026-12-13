@@ -228,6 +228,8 @@ def run(args):
         raise ValueError("--preview shows primary scope only; omit --second-pass.")
     if args.second_pass:
         overrides["second_pass"] = {"all": True, "off": False}.get(args.second_pass, args.second_pass)
+    if args.context_package is not None:
+        overrides["context_package"] = args.context_package
     comparison = {key: value for key in settings.COMPARISON_FLAGS if (value := getattr(args, key)) is not None}
     if comparison and (args.preview or not (args.base or args.resume)):
         raise ValueError("Incremental and unchanged-review flags require --base and cannot be used with --preview.")
@@ -246,8 +248,10 @@ def run(args):
         raise ValueError("Use --head with --base for a comparison or with --all for a full-branch review.")
     mode = "all" if args.all else "staged" if args.staged else "commits" if args.base else "worktree"
     if args.preview:
-        if args.resume or args.connection or args.graph or args.progress or args.output or args.second_pass or args.concurrency is not None:
-            raise ValueError("--preview inspects local scope only; omit --resume, --connection, --graph, --progress, --output, --second-pass and --concurrency.")
+        if (args.resume or args.connection or args.graph or args.progress or args.output or args.second_pass
+                or args.context_package is not None or args.concurrency is not None):
+            raise ValueError("--preview inspects local scope only; omit --resume, --connection, --graph, --progress, "
+                             "--output, --second-pass, --context-package and --concurrency.")
         # Planning reads only max_files; other run limits would be silently ignored.
         if unused := [key for key in LIMIT_FLAGS if key != "max_files" and key in overrides]:
             raise ValueError("--preview uses no run limit other than --max-files; omit "
@@ -319,9 +323,10 @@ def add_parser(commands):
     mode.add_argument("--staged", action="store_true", help="Review the index against HEAD")
     mode.add_argument("--all", action="store_true", help="Review all eligible tracked files at --head")
     parser.add_argument("--head", help="Branch, tag or commit (default: HEAD)")
-    parser.add_argument("--second-pass", nargs="?", const="all", choices=("all", "candidates", "off"),
+    parser.add_argument("--second-pass", nargs="?", const="all", choices=("all", "candidates", "parallel", "off"),
                         help="Complementary discovery pass after primary analysis (default: candidates, only where "
-                             "the first pass nominated a candidate; all: every reviewed unit; off: none)")
+                             "the first pass nominated a candidate; all: every reviewed unit; parallel: an "
+                             "independent second look at every batch, run beside the first; off: none)")
     parser.add_argument("--incremental", action=argparse.BooleanOptionalAction,
                         help="Review files changed since the previous complete branch review")
     parser.add_argument("--skip-unchanged", action=argparse.BooleanOptionalAction,
@@ -329,6 +334,8 @@ def add_parser(commands):
     parser.add_argument("--preview", action="store_true", help="Show local files, exclusions, bytes, units and planned batches without a connection or saved run")
     parser.add_argument("--prompt-token-ceiling", type=int, help="Explicit preview-only sizing assumption (4096–2000000); never reads a saved connection")
     parser.add_argument("--graph", action="store_true", help="Include related source from the isolated local code graph parser")
+    parser.add_argument("--context-package", action=argparse.BooleanOptionalAction,
+                        help="Add nearest manifests, one-hop relative imports and test support files to discovery")
     for field in GRAPH_LIMIT_FLAGS:
         parser.add_argument("--graph-" + field.replace("_", "-"), type=int,
                             help=f"Override graph {field} for this run (requires --graph; positive integer)")

@@ -53,7 +53,7 @@ Replace the scope flags for the other modes. Inspect `selected_files`,
 or large. Unreadable files, including files over 20 MB, can appear as per-file
 errors alongside planned files. A preview estimates the full scope and initial
 batches without consulting previous runs. It rejects `--connection`, `--resume`,
-`--graph`, `--progress`, `--output`, `--concurrency`, `--second-pass`, the
+`--graph`, `--context-package`, `--no-context-package`, `--progress`, `--output`, `--concurrency`, `--second-pass`, the
 incremental or unchanged-review flags and run limits other than `--max-files`.
 
 Branch, staged and working-tree previews can include `affected_callers` when

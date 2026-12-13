@@ -158,7 +158,11 @@ Reviews from the CLI and the `review_*` Python functions run a second discovery
 pass by default. It revisits only units whose first pass nominated a candidate
 (`candidates`) and about doubles token use and review time. `--second-pass`
 revisits every reviewed unit and `--second-pass=off` disables the pass.
-`[review].second_pass` accepts `"candidates"`, `true` and `false`. A review with
+`[review].second_pass` accepts `"candidates"`, `"parallel"`, `true` and `false`. `parallel`
+runs an independent second look at the same time as the first, with no wait for the first pass.
+`[review].context_package = true` (or `--context-package`) adds nearest manifests, relative imports
+and test support of the changed files to discovery, up to 24 KiB for each batch; dropped packages
+appear in `context_package_omissions`. A review with
 `incremental` or `skip_unchanged` runs no second pass unless one is selected.
 A failed second pass keeps first-pass results and returns a partial report with
 `second_pass_*` entries in `errors`. Do not change the pass or increase limits as

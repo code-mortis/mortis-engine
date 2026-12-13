@@ -317,6 +317,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     result["second_pass"] = raw["second_pass"]
                 if "affected_callers" in raw:
                     result["affected_callers"] = raw["affected_callers"]
+                if "context_package_omissions" in raw:
+                    result["context_package_omissions"] = raw["context_package_omissions"]
                 if graph_status is not None:
                     result["code_graph"] = {**graph_status}
                     if "graph_discovery_omissions" in raw:

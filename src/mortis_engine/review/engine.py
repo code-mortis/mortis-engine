@@ -12,7 +12,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from mortis_engine import gateway as llm
 from mortis_engine.schemas import Message, Request, StrictModel, Tool
 
-from . import affected_callers, context, planning, policy, source_lines, source_navigation
+from . import affected_callers, context, context_package, planning, policy, source_lines, source_navigation
 from . import source as git_source
 from .contracts import ReviewComment
 from .errors import ReviewStopped
@@ -195,6 +195,8 @@ class PreparedBatch:
     source_tool_policy: str | None = SOURCE_TOOL_POLICY
     affected_sites: dict[str, list[dict]] = field(default_factory=dict)
     affected_omission: str | None = None
+    discovery_pass: int = 1
+    package_omission: str | None = None
 
 
 def _source(revision, path, start, end, text):
@@ -256,6 +258,8 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
         sources.extend(trigger_sources.values())
         return assigned, sources
 
+    package = (context_package.builder(repo, env, plan, options, credentials, stopped)
+               if options.get("context_package") else None)
     batches = []
     pending = deque((units, None) for units in plan.batches)
     affected_sites = {}
@@ -308,6 +312,11 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
                 for item in graph.get("sources", []):
                     sources.append(_source(graph["commit_sha"], item["path"], 1,
                                            len(source_lines.split(item["text"])), item["text"]))
+        entries, package_omission = package(units, {source["path"] for source in sources}) if package else ([], None)
+        if entries:
+            payload["context_package"] = {"notice": context_package.NOTICE, "sources": entries}
+            sources.extend(_source(plan.head_sha, item["path"], 1, len(source_lines.split(item["text"])), item["text"])
+                           for item in entries)
         payload["citation_sources"] = [{key: value for key, value in source.items() if key != "text"}
                                        for source in sources]
         try:
@@ -358,6 +367,16 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
                           tools=tools,
                           output_schema=output_schema(key, units, source_code_policy=source_code_policy),
                           max_output_tokens=output_token_limit(options), effort=options["effort"], session_id=key)
+        if "context_package" in supplied:
+            try:
+                llm.reservation(connection, request)
+            except ValueError:
+                # The optional package goes first, so a graph that fits on its own is kept.
+                count = len(supplied.pop("context_package")["sources"])
+                supplied["citation_sources"] = supplied["citation_sources"][:-count]
+                sources = sources[:-count]
+                package_omission = "provider_context_limit"
+                request = request.model_copy(update={"messages": [Message(role="user", content=json.dumps(supplied, ensure_ascii=False))]})
         omitted = []
         try:
             llm.reservation(connection, request)
@@ -380,7 +399,8 @@ def prepare_batches(plan, connection, options, credentials, *, graph_by_path=Non
         batches.append(PreparedBatch(key, units, request, sources, dict(options), dict(connection), omitted, error,
                                      source_code_policy, prompt_version, source_tool_policy,
                                      {unit.key: affected_sites[unit.key] for unit in units
-                                      if not omission and unit.key in affected_sites}, omission))
+                                      if not omission and unit.key in affected_sites}, omission,
+                                     package_omission=package_omission))
     return batches
 
 
@@ -703,8 +723,20 @@ def second_pass_batches(prepared, outcomes, mode=True):
                 "or re-adjudicate them; return only additional candidates. An empty result is valid after complete "
                 "examination. Keep the original scope and evidence requirements."
             )})
-        batches.append(replace(batch, key=key, units=units, request=request))
+        batches.append(replace(batch, key=key, units=units, request=request, discovery_pass=2))
     return batches
+
+
+def second_look(batch):
+    """An independent second look: the first-pass request under its own task key, without its result."""
+    key = batch.key + ":look:2"
+    payload = json.loads(batch.request.messages[0].content)
+    payload["task_key"] = key
+    request = batch.request.model_copy(update={
+        "messages": [Message(role="user", content=json.dumps(payload, ensure_ascii=False))],
+        "output_schema": output_schema(key, batch.units, source_code_policy=batch.source_code_policy),
+        "session_id": key})
+    return replace(batch, key=key, request=request, discovery_pass=2)
 
 
 def _completed_outcomes(result, batch):
@@ -797,6 +829,10 @@ def _report(plan, prepared, outcomes, *, tokens, status=None):
             {"path": path, "reason": "provider_context_limit", "unit_keys": keys}
             for path, keys in sorted(discovery_omissions.items())
         ]
+    if package_omissions := [{"task_key": batch.key, "reason": batch.package_omission,
+                              "unit_keys": [unit.key for unit in batch.units]}
+                             for batch in prepared if batch.package_omission and not batch.error]:
+        report["context_package_omissions"] = package_omissions
     if plan.limit_reason:
         selected = report["manifest"]["coverage"]["selected"]
         report["manifest"] = {"schema_version": "code-mortis.file-limit/v1", "terminal_state": "skipped",

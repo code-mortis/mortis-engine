@@ -20,14 +20,18 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
     """Run the prepared batches and return the status, the report and the candidates.
 
     A host passes its own `session` and saves each unit result when it arrives through
-    `on_outcome(unit_key, outcome, discovery_pass)`. `authorize` runs on a worker thread, possibly for
+    `on_outcome(unit_key, outcome, discovery_pass)`. With `second_pass="parallel"` the two looks at a unit
+    run concurrently: its pass-2 outcome may arrive first and may belong to a unit whose pass 1 later fails.
+    Coverage comes from pass 1 only, so use pass-2 candidates only for units whose pass 1 completed, as the
+    report does. `authorize` runs on a worker thread, possibly for
     several batches at once, before each source read that the model requests; `prepared` already holds
     the sources of the first request. A `ValueError` from it fails that batch as `source_unavailable`;
     raise `Cancelled` to stop the run.
     """
     async def run():
-        outcomes = {}
+        outcomes, second = {}, {}
         active_batches = {}
+        # The pass that progress shows; only the sequential second pass changes it.
         discovery_pass = 1
         options = prepared[0].options if prepared else {}
         budget = options.get("token_budget")
@@ -43,31 +47,36 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
         def cancelled():
             return stopped() or time.monotonic() >= run_deadline
 
-        def record(values):
-            outcomes.update(values)
+        def results(batch):
+            return second if batch.discovery_pass == 2 else outcomes
+
+        def record(batch, values):
+            results(batch).update(values)
             if on_outcome:
                 for key, value in values.items():
-                    on_outcome(key, value, discovery_pass)
+                    on_outcome(key, value, batch.discovery_pass)
 
         def fail(batch, code):
-            record({unit.key: {"status": "failed", "error": code} for unit in batch.units
-                    if outcomes.get(unit.key, {}).get("status") != "completed"})
+            done = results(batch)
+            record(batch, {unit.key: {"status": "failed", "error": code} for unit in batch.units
+                           if done.get(unit.key, {}).get("status") != "completed"})
 
         def report_progress():
+            shown = second if discovery_pass == 2 else outcomes
             progress({"phase": "analysis", **({"discovery_pass": 2} if discovery_pass == 2 else {}), "completed_units": sum(
-                value["status"] == "completed" for value in outcomes.values()),
+                value["status"] == "completed" for value in shown.values()),
                 "selected_units": len(plan.units),
-                "possible_findings": sum(len(value.get("comments", [])) for value in outcomes.values()
+                "possible_findings": sum(len(value.get("comments", [])) for value in shown.values()
                                          if value["status"] == "completed"),
                 "selected_files": len(plan.selected) - len(plan.reused),
                 "completed_files": sum(not item.error and bool(item.units) and all(
-                    outcomes.get(unit.key, {}).get("status") == "completed" for unit in item.units)
+                    shown.get(unit.key, {}).get("status") == "completed" for unit in item.units)
                     for item in plan.selected),
                 "failed_files": sum(bool(item.error) or any(
-                    outcomes.get(unit.key, {}).get("status") == "failed" for unit in item.units)
+                    shown.get(unit.key, {}).get("status") == "failed" for unit in item.units)
                     for item in plan.selected) if not plan.limit_reason else 0,
                 **({"affected_sites": {"completed": sum(
-                    outcomes.get(site["unit_key"], {}).get("status") == "completed"
+                    shown.get(site["unit_key"], {}).get("status") == "completed"
                     and site["unit_key"] not in omitted_sites for site in caller_sites),
                     "selected": len(caller_sites)}} if caller_sites else {}),
                 "active_requests": active.active_requests,
@@ -158,7 +167,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                         repairs += 1
                 if completed is not None:
                     # Outside the try: an error of the host's `on_outcome` is not an invalid result.
-                    record(completed)
+                    record(batch, completed)
                     if recovered:
                         report_progress()
                     return
@@ -218,40 +227,56 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                 finally:
                     track(row, False)
 
-            await dispatch(pending, options.get("concurrency", 2), None, process, lambda children: children,
-                           continuous=True, on_slot=track)
+            def first_pass_first(waiting, running, _blocked, available, _rank):
+                # Primary coverage claims slots, budget and time first: a first-pass batch parked for budget
+                # settlement or a retry delay keeps second looks queued. The sort keeps queue order in a pass.
+                parked = any(row[1].discovery_pass == 1 and row[1].key not in active_batches for row in running)
+                rows = sorted(waiting, key=lambda row: row[1].discovery_pass)
+                return [row for row in rows if row[1].discovery_pass == 1 or not parked][:available]
 
-        second_pass = None
+            await dispatch(pending, options.get("concurrency", 2), first_pass_first, process,
+                           lambda children: children, continuous=True, on_slot=track)
+
+        mode = options.get("second_pass")
+        second_batches = None
         async with gateway.http_client() as client:
-            await run_batches(prepared, client)
-            if options.get("second_pass") and not plan.limit_reason:
-                first_outcomes = outcomes
-                second_batches = engine.second_pass_batches(prepared, first_outcomes, options["second_pass"])
-                outcomes, discovery_pass = {}, 2
-                await run_batches(second_batches, client)
-                second_pass = {"status": "completed" if second_batches else "skipped", "units": [],
-                               "added_candidates": 0,
-                               **({"selection": "candidates"} if options["second_pass"] == "candidates" else {})}
-                for batch in second_batches:
-                    for unit in batch.units:
-                        outcome = outcomes.get(unit.key, {"status": "failed", "error": "incomplete_analysis"})
-                        second_pass["units"].append({"key": unit.key, "path": unit.path,
-                            **{key: value for key, value in outcome.items() if key != "comments"}})
-                        if outcome["status"] != "completed":
-                            second_pass["status"] = "partial"
-                            continue
-                        existing = first_outcomes[unit.key]["comments"]
-                        def identity(comment):
-                            return fingerprint({key: comment.get(key) for key in (
-                                "path", "source_sha", "start_line", "end_line", "content", "trigger", "consequence")})
-                        seen = {identity(comment) for comment in existing}
-                        for comment in outcome.get("comments", []):
-                            candidate = identity(comment)
-                            if candidate not in seen:
-                                existing.append(comment)
-                                seen.add(candidate)
-                                second_pass["added_candidates"] += 1
-                outcomes = first_outcomes
+            if mode == "parallel" and not plan.limit_reason:
+                # One continuous dispatch without a barrier: second looks take the slots first looks leave free.
+                second_batches = [engine.second_look(batch) for batch in prepared if not batch.error]
+                await run_batches([*prepared, *second_batches], client)
+            else:
+                await run_batches(prepared, client)
+                if mode and not plan.limit_reason:
+                    second_batches = engine.second_pass_batches(prepared, outcomes, mode)
+                    discovery_pass = 2
+                    await run_batches(second_batches, client)
+        second_pass = None
+        if second_batches is not None:
+            # Coverage comes from the first look; a second look adds candidates only to its covered units.
+            units = [unit for batch in second_batches for unit in batch.units
+                     if outcomes.get(unit.key, {}).get("status") == "completed"]
+            second_pass = {"status": "completed" if units else "skipped", "units": [], "added_candidates": 0,
+                           **({"selection": mode} if isinstance(mode, str) else {})}
+
+            def identity(comment):
+                return fingerprint({key: comment.get(key) for key in (
+                    "path", "source_sha", "start_line", "end_line", "content", "trigger", "consequence")})
+
+            for unit in units:
+                outcome = second.get(unit.key, {"status": "failed", "error": "incomplete_analysis"})
+                second_pass["units"].append({"key": unit.key, "path": unit.path,
+                    **{key: value for key, value in outcome.items() if key != "comments"}})
+                if outcome["status"] != "completed":
+                    second_pass["status"] = "partial"
+                    continue
+                existing = outcomes[unit.key]["comments"]
+                seen = {identity(comment) for comment in existing}
+                for comment in outcome.get("comments", []):
+                    candidate = identity(comment)
+                    if candidate not in seen:
+                        existing.append(comment)
+                        seen.add(candidate)
+                        second_pass["added_candidates"] += 1
         usage = active.usage("analysis")
         status, report, comments = engine._report(plan, prepared, outcomes, tokens=usage["total_tokens"])
         if second_pass is not None:
