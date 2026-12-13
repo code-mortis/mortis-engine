@@ -170,6 +170,7 @@ These are statements to test, not decisions.
 | [19-cost-latency.md](19-cost-latency.md) | Tokens and cost of one review, prompt cache rules, effort, faster inference |
 | [20-measured-baseline.md](20-measured-baseline.md) | Measured: request times of the pipeline of today, and independent assessment against them on ReviewBench `dev` |
 | [21-missed-defects.md](21-missed-defects.md) | Offline: why the `dev` runs missed golden defects (discovery request, nomination, assessment) |
+| [22-parallel-discovery.md](22-parallel-discovery.md) | Measured: discovery without the sequential second pass (parallel looks, context package, duplicate merge) against the second pass on `dev` |
 
 ## The two problems
 
@@ -312,7 +313,7 @@ See [9-goals.md](9-goals.md).
 | --- | --- |
 | Direction | Decided on 2026-12-12: redesign of the review pipeline |
 | Comparison rule, what stays, graph as mandatory, saved runs | Open decisions |
-| Design | Not chosen. No candidate design is described yet |
+| Design | A replacement of the sequential second pass is measured on `dev` and passes its rule with `dedupe/v2` ([22-parallel-discovery.md](22-parallel-discovery.md)): same quality, about a third less time, about 25% more tokens. Branch `feat/parallel-discovery`, not merged; no holdout run |
 | Objectives | Agreed on 2026-12-12, before the change of direction |
 | Criteria of the redesign | Not written. No goal exists for recall, precision or overall quality |
 | Goals in [9-goals.md](9-goals.md) | Reference only. Written for the pipeline of today. Numbers provisional |
