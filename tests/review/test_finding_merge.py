@@ -1,4 +1,4 @@
-"""Independent runs pinned to dedupe/v1 merge near confirmed findings that one request groups as one defect."""
+"""Independent runs pinned to a dedupe policy merge near confirmed findings that one request groups as one defect."""
 
 import asyncio
 import json
@@ -287,3 +287,12 @@ def test_a_saved_result_with_an_unmapped_id_keeps_every_finding(repo):
         result = asyncio.run(workflows.postprocess(isolated, env, coverage_report(head, head, proposals(head, 2, 3)),
                                                    {**RepoSettings().model_dump(), **MERGE}, Sanitizing(respond)))
     assert len(result["findings"]) == 2 and [error["stage"] for error in result["stage_errors"]] == ["deduplication"]
+
+
+@pytest.mark.parametrize("policy", ["dedupe/v1", "dedupe/v2"])
+def test_each_merge_policy_sends_its_own_instruction(repo, policy):
+    result, seen, session = review(repo, lambda head: proposals(head, 2, 4), {**MARKED, "_finding_merge_policy": policy})
+    calls = [kwargs for stage, kwargs in session.calls if stage == "assessment" and "finding" not in kwargs["context"]]
+    assert len(calls) == 1 and calls[0]["instructions"] == workflows.DEDUPE_INSTRUCTIONS[policy]
+    assert workflows.FINDING_MERGE_POLICY == "dedupe/v2"
+    assert run_policy.new_run()["_finding_merge_policy"] == "dedupe/v2"

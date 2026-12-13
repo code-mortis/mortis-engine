@@ -104,8 +104,10 @@ finding: confirmed candidates with the same path, line range, text, quoted code,
 revision and suggestion. After assessment, a new review also sends one request for each
 cluster of two or more confirmed findings of the review in one file, where each finding is
 within 5 lines of another. The request carries only the findings' text, lines, severity,
-category and evidence ranges, no source, and asks which describe the same defect; when unsure,
-the model keeps them apart, and a group can only join findings of its cluster. The finding with
+category and evidence ranges, no source, and asks which report the same problem: findings that one
+code change would fix, also when one describes the cause and another the consequence or when one is
+broader. Findings that need different fixes stay apart, and a group can only join findings of its
+cluster. The finding with
 the highest severity stays (the first one on a tie), and the candidate rows of the others get
 `duplicate_of` with the kept finding's ID. The requests use the assessment stage, budget and concurrency.
 If one fails or returns an invalid answer, the review keeps all findings of that cluster,
