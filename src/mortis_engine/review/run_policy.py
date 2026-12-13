@@ -37,6 +37,7 @@ def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
         # Low noise excludes minor consequences, so its new runs keep the original scope.
         "_review_scope_policy": None if review_sensitivity == "low_noise" else policy.REVIEW_SCOPE_POLICY,
         "_assessment_history_policy": assessment.HISTORY_CONTEXT_POLICY,
+        "_assessment_order_policy": workflows.ASSESSMENT_ORDER_POLICY,
         "_final_repair_policy": engine.FINAL_REPAIR_POLICY,
         "_prompt_version": engine.PROMPT_VERSION,
         "_assessment_policy": assessment_policy.ASSESSMENT_POLICY,

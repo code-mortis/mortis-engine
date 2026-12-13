@@ -5,7 +5,16 @@ import json
 import pytest
 
 from mortis_engine.history import History
-from mortis_engine.review import assessment, assessment_policy, engine, planning, policy, run_policy, service
+from mortis_engine.review import (
+    assessment,
+    assessment_policy,
+    engine,
+    planning,
+    policy,
+    run_policy,
+    service,
+    workflows,
+)
 
 from .git_helpers import commit
 from .test_execution import CONNECTION
@@ -16,6 +25,7 @@ def test_new_run_returns_current_policies_that_pass_the_resume_checks():
     assert options["second_pass"] == "candidates"
     assert planning.supports_test_evidence(options) and planning.reviews_tests(options)
     assert policy.review_scope(options) and assessment.history_context_policy(options)
+    assert workflows.assessment_order_policy(options)
     planning.affected_caller_policy(options)
     assert assessment_policy.check(options["_assessment_policy"]) == assessment_policy.ASSESSMENT_POLICY
     assert options["_prompt_version"] == engine.PROMPT_VERSION

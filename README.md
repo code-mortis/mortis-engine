@@ -96,8 +96,14 @@ records the byte and batch reduction.
 Use `--concurrency 1` through `--concurrency 8` to override the repository setting for a review or security scan. Reviews default to two concurrent AI batches; a batch may contain multiple files. Scans default to four concurrent file analyses. The override applies only to that run and leaves `mortis.toml` unchanged.
 
 Analysis, assessment and fix verification start the next eligible task as soon as a
-slot opens. Related candidates wait for the earlier result to enter the assessment
-history. Evidence followups for one finding and deterministic scanner checks each run
+slot opens. A new review assesses each candidate against the findings and candidates of
+earlier reviews only, never against the other candidates or findings of the same review,
+so related candidates do not wait for each other. A candidate that repeats a finding of an
+earlier review keeps that finding's ID. Within one review, only exact repeats become one
+finding: confirmed candidates with the same path, line range, text, quoted code, source
+revision and suggestion. Other duplicates of one defect are reported separately. Reviews started with an earlier version resume with
+their original order, in which related candidates wait for the earlier result to enter
+the assessment history; security scans keep that order. Evidence followups for one finding and deterministic scanner checks each run
 sequentially. Verification retains report order.
 
 Requests waiting for a temporary token reservation or a retry release their execution

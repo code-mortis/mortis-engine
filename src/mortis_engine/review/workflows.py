@@ -13,6 +13,16 @@ from . import context as review_context
 from .errors import Cancelled
 
 ASSESSMENT_TASK_KEY_POLICY = "candidate/v1"
+# Runs pinned to this policy assess each candidate without this run's candidates and findings, at full concurrency.
+ASSESSMENT_ORDER_POLICY = "independent/v1"
+
+
+def assessment_order_policy(options):
+    """True when candidates are assessed independently; an unknown saved marker fails closed."""
+    value = options.get("_assessment_order_policy")
+    if value not in {None, ASSESSMENT_ORDER_POLICY}:
+        raise ValueError("The saved assessment order policy is unsupported.")
+    return value == ASSESSMENT_ORDER_POLICY
 
 
 def _cancelling(stopped):
@@ -492,6 +502,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
                       continuous=True, stopped=lambda: False):
     """Assess candidates, retain history, optionally verify fixes and summarize pinned changes."""
     stopped = _cancelling(stopped)
+    independent = assessment_order_policy(options)
     result = copy.deepcopy(report)
     result["settings"] = {key: value for key, value in options.items() if not key.startswith("_")}
     run, previous = _run(result, options, session), _history(history)
@@ -516,6 +527,9 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
                                    if verified[item["id"]].get("result") else "Verification unavailable"]
 
     candidate_positions, finding_positions, created_findings = {}, {}, {}
+    # Taken before dispatch: earlier-run findings and candidates only, never a candidate or finding of this run.
+    context_history = ({"findings": copy.deepcopy(previous["findings"]),
+                        "prior_candidates": copy.deepcopy(previous["prior_candidates"])} if independent else previous)
 
     def context_predecessors(context):
         return sorted({row["id"] for row in context["prior_candidates"] if row["id"] in candidate_positions}
@@ -531,7 +545,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
                     pinned["predecessors"] = context_predecessors
                 else:
                     pinned["rebuild_saved"] = True
-            assessment_result = await _assess(repo, env, run, snapshot, previous, session,
+            assessment_result = await _assess(repo, env, run, snapshot, context_history, session,
                                               candidate_id=candidate_id, stopped=stopped, **pinned)
             if not continuous:
                 assessment_result = assessment.AssessmentResult.model_validate(assessment_result, strict=True).model_dump()
@@ -549,18 +563,33 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
               "confirmed_candidates": 0, "rejected_candidates": 0, "uncertain_candidates": 0, "failed_candidates": 0}
 
     def report_progress(phase):
-        progress({"phase": phase, **counts, "confirmed_findings": len(result["findings"])})
+        progress({"phase": phase, **counts, "confirmed_findings": len(unique) if independent else len(result["findings"])})
 
     renamed = {}  # Historical rename maps against this run's head, shared by every scheduling decision.
 
     def select(waiting, active, blocked, limit, rank):
+        if independent:
+            return [row for row in waiting if row[0] not in blocked][:limit]
         return _independent_batch(repo, env, run, waiting, previous, limit, active=active, blocked=blocked, rank=rank,
                                   renamed=renamed, stopped=stopped)
 
-    def accept(row):
+    sites, unique = {}, set()
+
+    def finding_key(row):
+        snapshot, finding_id = row["snapshot"], row["result"]["finding_id"]
+        # The fields of assessment.exact_repeat, with a non-empty stripped anchor.
+        repeat = (snapshot["path"], snapshot.get("start_line"), snapshot.get("end_line"), snapshot.get("content"),
+                  snapshot.get("existing_code", "").strip(), snapshot.get("source_sha"), snapshot.get("suggestion_code"))
+        # shortcut: only exact repeats of new findings merge; semantic duplicates stay separate until measured.
+        return finding_id or (repeat if repeat[4] else row["id"])
+
+    def place(row):
         snapshot, assessment_result = row["snapshot"], row.get("result")
         if assessment_result and assessment_result["verdict"] == "confirmed":
             finding_id = assessment_result["finding_id"] or "finding-" + row["id"].removeprefix("candidate-")
+            if independent:
+                # Rows are placed in position order, so the lowest-position candidate supplies the finding.
+                finding_id = sites.setdefault(finding_key(row), finding_id)
             finding = {**snapshot, "id": finding_id, "assessment": assessment_result, "status": "open"}
             if not assessment_result["suggestion_supported"]:
                 finding["suggestion_code"] = ""
@@ -571,7 +600,7 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
                 result["findings"].append(finding)
                 finding_positions[finding_id] = row["position"]
             row["finding_id"] = finding_id
-            if existing is None:
+            if existing is None and not independent:
                 created_findings[finding_id] = row["id"]
                 previous["findings"].append({"id": finding_id, "fingerprint": planning.fingerprint(snapshot),
                     "snapshot": finding, "sha": report["head_sha"], "assessment": assessment_result,
@@ -579,6 +608,13 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
                 if continuous:
                     previous["findings"].sort(key=lambda item: finding_positions[item["id"]]
                                               if item["id"] in created_findings else -1)
+
+    def accept(row):
+        snapshot, assessment_result = row["snapshot"], row.get("result")
+        if not independent:
+            place(row)
+        elif assessment_result and assessment_result["verdict"] == "confirmed":
+            unique.add(finding_key(row))
         if row["status"] == "failed":
             result["stage_errors"].append({"stage": "assessment", "candidate_id": row["id"], "error": row["error"]})
         result["candidates"].append(row)
@@ -599,7 +635,10 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
     await dispatch(pending, concurrency, select, assess_row, accept, continuous=continuous,
                    predecessors=dependencies, order=order)
     result["candidates"].sort(key=lambda item: item["position"])
-    if continuous:
+    if independent:
+        for row in result["candidates"]:
+            place(row)
+    if continuous or independent:
         result["findings"].sort(key=lambda item: finding_positions[item["id"]])
         result["stage_errors"].sort(key=lambda item: candidate_positions[item["candidate_id"]])
     observed = {item["id"] for item in result["findings"]}

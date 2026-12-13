@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A new review assesses each candidate against the findings and candidates of earlier reviews only. Before, a candidate also received the candidates and findings already assessed in the same review, and related candidates, such as two candidates in one file, were assessed one at a time. Now all candidates can use the configured `concurrency`, and the input of one candidate no longer grows with the number of earlier candidates. Within one review, the engine merges only exact repeats: confirmed candidates with the same path, start line, end line, text, quoted code, source revision and suggestion. Other duplicates of one defect in the same review become separate findings, and two different defects on the same lines stay two findings. A candidate that repeats a finding of an earlier review still keeps that finding's ID. The finding of merged repeats comes from the candidate listed first, whatever order the requests finish in. During assessment, the progress count `confirmed_findings` counts distinct findings.
+  - Hosts: `run_policy.new_run` returns the new marker `_assessment_order_policy` (`"independent/v1"`). A host saves it with the run, as it does the other markers, and passes it back on resume. A run saved without the marker resumes with the earlier order. An unknown value stops the run with `ValueError`. The review plan saves the marker as `assessment_order_policy`.
+  - `retry_assessment` of one candidate does not merge exact repeats, so a retried candidate that repeats a finding of the same review becomes a second finding.
+
 - Each model request record has three new fields: `queued_at`, when the request started to wait for a connection slot or a token budget; `started_at`, when it was sent; and `finished_at`, when it settled. They are Unix times in seconds, so the records of resumed runs and of different processes share one timeline. The records appear in the report `usage` and in the saved run history. A request left running by a process that stopped has no `finished_at`. Records saved before this version have none of the three fields. Other fields do not change.
 
 ## 0.1.21 - 2026-12-12
