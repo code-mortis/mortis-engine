@@ -72,8 +72,11 @@ Not decided.
 
 1. Set the criteria and the comparison rule.
 2. Make measurement possible: the time of each request and the token use of each part of
-   a request. The saved data has neither today.
-3. Measure the baseline of the pipeline of today with that data.
+   a request. Request times: done on 2026-12-13 on a branch
+   ([20-measured-baseline.md](20-measured-baseline.md)). The token use of each part of a
+   request is still not saved.
+3. Measure the baseline of the pipeline of today with that data. Done on ReviewBench `dev`
+   on 2026-12-13 ([20-measured-baseline.md](20-measured-baseline.md)).
 4. Describe two or three candidate designs on paper: the steps in sequence, the calls and
    the context of each.
 5. Build the smallest version of each design that permits a comparison.
@@ -136,6 +139,7 @@ These are statements to test, not decisions.
 | [17-analysis-hybrids.md](17-analysis-hybrids.md) | Analyzer findings as candidates, reduction of the change, depth by risk, the unit of review |
 | [18-execution-verification.md](18-execution-verification.md) | Verification by execution, its cost and risk, and the substitutes with no execution |
 | [19-cost-latency.md](19-cost-latency.md) | Tokens and cost of one review, prompt cache rules, effort, faster inference |
+| [20-measured-baseline.md](20-measured-baseline.md) | Measured: request times of the pipeline of today, and independent assessment against them on ReviewBench `dev` |
 
 ## The two problems
 
@@ -282,7 +286,8 @@ See [9-goals.md](9-goals.md).
 | Objectives | Agreed on 2026-12-12, before the change of direction |
 | Criteria of the redesign | Not written. No goal exists for recall, precision or overall quality |
 | Goals in [9-goals.md](9-goals.md) | Reference only. Written for the pipeline of today. Numbers provisional |
-| Proposals in [6-proposals.md](6-proposals.md) | Reference only. Repairs of the pipeline of today. None is decided, and none is implemented |
+| Proposals in [6-proposals.md](6-proposals.md) | Reference only. Repairs of the pipeline of today. A form of A1 (independent assessment) is implemented on branch `feat/request-timing` and passed its rule on `dev`; not merged, no holdout or large-change run ([20-measured-baseline.md](20-measured-baseline.md)). The others are not decided and not implemented |
+| Measurement | Request times are saved on branch `feat/request-timing` (`726e949`), not merged. First measured baseline on `dev` ([20-measured-baseline.md](20-measured-baseline.md)) |
 | Candidates in [13-alternatives.md](13-alternatives.md) | Candidates only. They are not in the proposals file |
 | Plan | Does not exist yet |
 
