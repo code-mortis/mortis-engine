@@ -115,6 +115,15 @@ These are statements to test, not decisions.
    passes at the same time, with a vote or a judge, did not run in any form.
 6. The evidence does not decide between prepared context and an agent that explores.
    Several tools moved to an agent loop and report better quality.
+7. Measured on 2026-12-13, offline: in 74% of the missed golden defects of four `dev`
+   runs, the code was already in the discovery request, and the model usually reported
+   another issue nearby. At least 24% needed an unchanged file that no request fetched.
+   Assessment rejected a real defect in only about 3% of the golden defects
+   ([21-missed-defects.md](21-missed-defects.md)). Recall depends first on what discovery
+   reports, then on context, and least on assessment.
+8. Measured on 2026-12-13: independent assessment halves the time and the tokens of
+   assessment on `dev` with no loss of quality beyond the noise
+   ([20-measured-baseline.md](20-measured-baseline.md)).
 
 ## Files
 
@@ -140,6 +149,7 @@ These are statements to test, not decisions.
 | [18-execution-verification.md](18-execution-verification.md) | Verification by execution, its cost and risk, and the substitutes with no execution |
 | [19-cost-latency.md](19-cost-latency.md) | Tokens and cost of one review, prompt cache rules, effort, faster inference |
 | [20-measured-baseline.md](20-measured-baseline.md) | Measured: request times of the pipeline of today, and independent assessment against them on ReviewBench `dev` |
+| [21-missed-defects.md](21-missed-defects.md) | Offline: why the `dev` runs missed golden defects (discovery request, nomination, assessment) |
 
 ## The two problems
 
