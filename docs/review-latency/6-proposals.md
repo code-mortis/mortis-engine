@@ -519,6 +519,12 @@ never report a file as reviewed when it was not.
 
 ## Not compatible with the objectives
 
+On 2026-12-13 the user decided that the redesign removes the sequential second pass
+([README](README.md#decided-no-sequential-second-pass)). The first two rows below were
+written before that decision. Their reasons still state what must be kept: the recall
+and precision of the second pass, and the compatibility of `mortis.toml`, saved runs and
+`on_outcome`.
+
 | Idea | Reason |
 | --- | --- |
 | Second pass off by default | It loses the measured results of the pass: recall and precision decrease |

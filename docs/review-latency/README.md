@@ -47,6 +47,26 @@ A design is better when it improves these, measured in the benchmark:
 - token use;
 - overall quality of the review.
 
+### Decided: no sequential second pass
+
+Decided by the user on 2026-12-13. The redesign removes the sequential second discovery
+pass: the stage that starts only when all of the first pass has ended. It is about a third
+of a review on ReviewBench `dev` (median span 375 to 405 s of about 1,270 s,
+[20-measured-baseline.md](20-measured-baseline.md)).
+
+- The second pass is still the only change with a measured recall gain. Its gain comes
+  from a second independent look at the same code. A design must keep that gain without
+  the wait, for example with independent looks at the same time
+  ([21-missed-defects.md](21-missed-defects.md): about a third of the missed defects are
+  found in some runs and not in others).
+- The quality of the second pass stays the floor of a comparison: a design without it is
+  compared against the `dev` runs with it.
+- Saved runs and `mortis.toml` files that select a `second_pass` value keep working. The
+  decision is about the design of new reviews, not about removing a setting.
+- This replaces the earlier rule that "second pass off by default" and "delete the second
+  pass" do not agree with the objectives
+  ([6-proposals.md](6-proposals.md#not-compatible-with-the-objectives)).
+
 ### Open decisions
 
 None of these is decided.
@@ -301,9 +321,11 @@ See [9-goals.md](9-goals.md).
 | Candidates in [13-alternatives.md](13-alternatives.md) | Candidates only. They are not in the proposals file |
 | Plan | Does not exist yet |
 
-Two earlier ideas do not agree with the objectives, because they lose the results of the
-second pass: "second pass off by default" and "delete the second pass". See
-[6-proposals.md](6-proposals.md#not-compatible-with-the-objectives).
+Before 2026-12-13, two ideas were listed as not compatible with the objectives because
+they lose the results of the second pass: "second pass off by default" and "delete the
+second pass". The decision [no sequential second pass](#decided-no-sequential-second-pass)
+replaces that rule: the sequential pass goes, and its gain must come from another form of
+independent look. See [6-proposals.md](6-proposals.md#not-compatible-with-the-objectives).
 
 ## How the evidence was collected
 
