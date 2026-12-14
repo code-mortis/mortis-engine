@@ -103,9 +103,10 @@ earlier review keeps that finding's ID. Within one review, exact repeats become 
 finding: confirmed candidates with the same path, line range, text, quoted code, source
 revision and suggestion. After assessment, a new review also sends one request for each
 cluster of two or more confirmed findings of the review in one file, where each finding is
-within 50 lines of another. The request carries only the findings' text, lines, severity,
-category and evidence ranges, no source, and asks which report the same problem: findings that one
-code change would fix, also when one describes the cause and another the consequence or when one is
+within 50 lines of another. The request carries only the findings' path, lines, text, trigger,
+consequence, severity, category and evidence ranges, no source, and asks which report the same
+problem: findings that one code change would fix, also when one describes the cause and another the
+consequence or when one is
 broader. Findings that need different fixes stay apart, and a group can only join findings of its
 cluster. The finding with
 the highest severity stays (the first one on a tie), and the candidate rows of the others get
@@ -325,7 +326,7 @@ After the first analysis, a second discovery pass searches for additional candid
 same analysis budget and normal assessment. By default it revisits only units whose first pass
 nominated a candidate (`--second-pass=candidates`). `--second-pass` (or `--second-pass=all`) revisits
 every reviewed unit, and `--second-pass=off` disables the pass. `--second-pass=parallel` gives every
-batch a second, independent look at the same time as the first, with no wait for the first pass: the
+batch without a planning error a second, independent look at the same time as the first, with no wait for the first pass: the
 second look gets the same request, under its own task key, and does not see the first look's
 candidates. First looks take connection slots and budget before second looks. A unit is covered when
 either look completes: if the first look fails and the second completes, the second look's result
@@ -351,7 +352,8 @@ nearest package or build manifest of each changed file (`package.json`, `pyproje
 `tsconfig.json`), the files that a changed file imports with a relative Python, JavaScript or
 TypeScript import or a Ruby `require_relative`, and test support (`conftest.py` and helper or setup
 files for a changed test, the test of a changed source file by name). The files follow the same file
-policy and redaction as other context and are limited to 24 KiB for each batch, in that order. The
+policy and redaction as other context and are limited to 24 KiB for each batch, in that order; a
+file that does not fit, or an empty file, is skipped and the next one is tried. The
 model can cite them as evidence but cannot report findings in them. Manifests such as `go.mod` and
 `setup.cfg` are unsupported source unless the repository rules include them. If a request does not fit the provider
 context, the package is dropped before the graph. The report lists each dropped package in

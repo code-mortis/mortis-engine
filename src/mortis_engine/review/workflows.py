@@ -570,8 +570,8 @@ def outcome(report):
 async def _merge_duplicates(result, options, session, prior_ids, stopped):
     """Merge new confirmed findings of one file that one assessment-stage request groups as one defect.
 
-    Each request holds one cluster of findings chained within the policy window, so a group cannot join
-    distant findings. The most severe finding of a group stays (the lowest position on a tie); the
+    Each request holds one cluster of findings chained within the policy window, and each returned group
+    must chain within the window by its own members, so a group cannot join distant findings. The most severe finding of a group stays (the lowest position on a tie); the
     candidates of the others point to it with `duplicate_of`. A failed, invalid or unknown-consumption
     request keeps every finding of its cluster.
     """
@@ -583,9 +583,9 @@ async def _merge_duplicates(result, options, session, prior_ids, stopped):
     position = {item["id"]: index for index, item in enumerate(result["findings"])}
     # Findings of earlier runs keep their identity and observation.
     pending = []
+    window = MERGE_WINDOWS[options["_finding_merge_policy"]]
     for path, cluster in _near_clusters([item for item in result["findings"]
-                                         if item["id"] not in prior_ids and item["id"] in supplier],
-                                        MERGE_WINDOWS[options["_finding_merge_policy"]]):
+                                         if item["id"] not in prior_ids and item["id"] in supplier], window):
         # Short request-local record IDs, mapped back below; `id` is a structural field for redaction.
         local = {f"F{index}": item["id"] for index, item in enumerate(cluster, 1)}
         # Compact records of the reported findings only; no source is supplied.
@@ -619,6 +619,14 @@ async def _merge_duplicates(result, options, session, prior_ids, stopped):
                                                        and all(member in local for member in members)
                                                        for members in groups):
                 raise ValueError("The duplicate groups name records outside the request.")
+            # Each group must chain within the window by its own members, not through others of the cluster.
+            lines = {record["id"]: (record["start_line"], record["end_line"]) for record in records}
+            for members in groups:
+                reach = None
+                for start, end in sorted(lines[member] for member in members):
+                    if reach is not None and start - reach > window:
+                        raise ValueError("A duplicate group joins findings farther apart than the merge window.")
+                    reach = end if reach is None else max(reach, end)
             return index, [[local[member] for member in members] for members in groups]
         except (ValueError, TimeoutError, InferenceError) as exc:
             return index, review_context.sanitize(str(exc), session.credentials)

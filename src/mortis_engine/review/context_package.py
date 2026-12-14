@@ -160,7 +160,8 @@ def builder(repo, env, plan, options, credentials, stopped):
     reason `unavailable` instead of failing the review. Cancellation and an expired deadline still stop it.
     """
     if repo is None or env is None:
-        raise ValueError("The context package needs the pinned repository.")
+        # A host that prepares batches without the pinned repository gets no package, not a failed review.
+        return lambda units, present: ([], UNAVAILABLE)
 
     def check():
         if stopped():
@@ -226,13 +227,12 @@ def builder(repo, env, plan, options, credentials, stopped):
                     if path in seen or path not in allowed:
                         continue
                     seen.add(path)
+                    # A file that does not fit is skipped, so one large manifest does not crowd out the rest.
                     if used + inventory[path][1] > MAX_BYTES:
-                        return selected, None
-                    text = read(path)
-                    if text is None:
                         continue
-                    if used + len(text.encode()) > MAX_BYTES:
-                        return selected, None
+                    text = read(path)
+                    if not text or used + len(text.encode()) > MAX_BYTES:
+                        continue  # an empty file has no line range to cite
                     used += len(text.encode())
                     selected.append({"path": path, "relationship": relationship,
                                      "source_id": context.source_id(plan.head_sha, path), "text": text})

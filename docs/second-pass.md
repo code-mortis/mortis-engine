@@ -39,7 +39,7 @@ the review partial and appear in errors and `second_pass.units`. With `candidate
 first-pass unit becomes complete because of the second pass. `second_pass` is absent when disabled, and
 `second_pass.selection` is `candidates` or `parallel`, and absent for `true` (all units).
 
-With `parallel`, every batch gets a second, independent look at the same time as the first, so
+With `parallel`, every batch without a planning error gets a second, independent look at the same time as the first, so
 there is no wait for the whole first pass. The second look does not see the first look's
 candidates, so duplicates in other words are more common than with the sequential pass. First
 looks take slots and budget first. A unit is covered when either look completes: if the first

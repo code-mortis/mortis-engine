@@ -22,7 +22,7 @@ from .test_workflows import Session, candidate, decision, selected
 MERGE = {**MARKED, "_finding_merge_policy": workflows.FINDING_MERGE_POLICY}
 # The 5-line window of v1 and v2, for the cluster tests below.
 MERGE_V2 = {**MARKED, "_finding_merge_policy": "dedupe/v2"}
-SOURCE = "def inverse(value):\n    return 1 / value\n" + "".join(f"value_{index} = {index}\n" for index in range(20))
+SOURCE = "def inverse(value):\n    return 1 / value\n" + "".join(f"value_{index} = {index}\n" for index in range(120))
 SUMMARY = {"narrative": "Changes inversion", "groups": []}
 
 
@@ -306,3 +306,12 @@ def test_the_cluster_window_follows_the_saved_policy(repo, policy, requests):
     result, seen, _ = review(repo, lambda head: proposals(head, 2, 20), {**MARKED, "_finding_merge_policy": policy})
     assert len(seen) == requests
     assert len(result["findings"]) == 2
+
+
+@pytest.mark.parametrize("group, findings, errors", [(["F1", "F3"], 3, ["deduplication"]), (["F1", "F2"], 2, []),
+                                                      (["F3", "F1", "F2"], 1, [])])
+def test_a_group_must_chain_within_the_window_by_its_own_members(repo, group, findings, errors):
+    # Lines 2, 40 and 80 form one v3 cluster through line 40, but 2 and 80 are 78 lines apart.
+    result, seen, _ = review(repo, lambda head: proposals(head, 2, 40, 80), MERGE, {"groups": [{"ids": group}]})
+    assert len(seen) == 1 and len(result["findings"]) == findings
+    assert [error["stage"] for error in result["stage_errors"]] == errors

@@ -99,15 +99,29 @@ def test_files_already_in_the_batch_are_not_repeated(repo):
     assert paths == ["Gemfile", "pyproject.toml", "pkg/extra.py", "conftest.py", "tests/conftest.py"]
 
 
-def test_byte_cap_stops_in_a_deterministic_order(repo):
-    files = {"app.py": "from . import two, one, three\n", "one.py": "#" * 10_000 + "\n", "two.py": "#" * 20_000 + "\n",
-             "three.py": "THREE = 3\n", "test_app.py": "def test_app():\n    pass\n"}
+def test_byte_cap_skips_files_that_do_not_fit_in_a_deterministic_order(repo):
+    files = {"app.py": "from . import two, one, three, empty\n", "one.py": "#" * 10_000 + "\n",
+             "two.py": "#" * 20_000 + "\n", "three.py": "THREE = 3\n", "empty.py": "",
+             "test_app.py": "def test_app():\n    pass\n"}
     change(repo, files, ("app.py",))
     _, (first,) = packages(repo, context_package=True)
     _, (again,) = packages(repo, context_package=True)
-    # one.py and three.py fit; two.py would pass 24 KiB, so the package stops before the test file.
-    assert supplied(first) == [("one.py", "imports_file"), ("three.py", "imports_file")]
+    # two.py would pass 24 KiB and is skipped; the files after it still fit. The empty file has no lines to cite.
+    assert supplied(first) == [("one.py", "imports_file"), ("three.py", "imports_file"), ("test_app.py", "test_support")]
     assert first.request == again.request and first.sources == again.sources
+    assert all(source["start_line"] <= source["end_line"] for source in first.sources)
+
+
+def test_a_host_without_the_pinned_repository_gets_no_package(repo):
+    change(repo, FILES, CHANGED)
+    with snapshots.snapshot(repo, mode="commits", base="main", head="topic") as snap:
+        options = {**settings.load(snap.repo, snap.env, snap.settings_sha), "review_mode": "commits",
+                   "context_package": True}
+        value = planning.plan_review(snap.repo, snap.env, snap.base_sha, snap.head_sha, snap.merge_base, options,
+                                     lambda: False, batch_by_file=True)
+        batches = engine.prepare_batches(value, CONNECTION, options, {})
+    assert batches and all(not supplied(batch) for batch in batches)
+    assert {batch.package_omission for batch in batches} == {context_package.UNAVAILABLE}
 
 
 def test_package_sources_are_citable_but_cannot_anchor_findings(repo):
@@ -138,8 +152,9 @@ def test_package_is_off_by_default_and_leaves_requests_unchanged(repo):
     assert default.request == disabled.request and default.sources == disabled.sources
     assert "context_package" not in json.loads(default.request.messages[0].content)
     assert RepoSettings().context_package is False
-    with pytest.raises(ValueError, match="pinned repository"):
-        engine.prepare_batches(plan(), CONNECTION, {**OPTIONS, "context_package": True}, {})
+    # Without the pinned repository the package is left out, not a failed review.
+    batches = engine.prepare_batches(plan(), CONNECTION, {**OPTIONS, "context_package": True}, {})
+    assert {batch.package_omission for batch in batches} == {context_package.UNAVAILABLE}
 
 
 def test_setting_and_cli_flag_are_validated():
