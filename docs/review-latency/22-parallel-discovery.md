@@ -82,6 +82,15 @@ judge. The engine generations differ, so this is a quality floor, not a clean co
 - A provider outage (HTTP 503 from 01:06 on 2026-12-14) hit only that case: 287 of its 959
   requests failed. It is counted as it is.
 
+## Wider duplicate window (`dedupe/v3`)
+
+A replay of the merge step only, on the holdout and dev findings, compared cluster windows
+of 20 and 50 lines with the v2 instruction. No window merged a pair of different defects
+(0 of 116 labelled pairs). The 50-line window merged 6 of 13 known duplicate pairs and is
+`dedupe/v3` in commit `49741cb` (runs saved with v1 or v2 keep 5 lines). It is expected to
+leave about 11 golden TPs with duplicates on holdout, still above the limit of 8; the limit
+stays an open goal. No engine run used v3.
+
 ## Limits
 
 - 12 PRs and one judge pass per run. The judge varies by 1 to 2 golden TPs between passes
