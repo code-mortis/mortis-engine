@@ -61,6 +61,27 @@ findings, in each run.
 - With `dedupe/v2` merges: both runs pass every condition. Precision of run c is at the
   limit (70.8%).
 
+## Holdout
+
+One run on the 13-PR holdout set (216 golden TPs) with engine `7997887`, against the only
+holdout run with the sequential second pass (engine 0.1.14), judged again with the same
+judge. The engine generations differ, so this is a quality floor, not a clean comparison.
+
+| Run | Golden TPs (of 216) | Grounded precision | Golden TPs with duplicate findings | Median case wall time |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.14, sequential second pass | 49 | 84.3% | 1 | 1073 s |
+| `7997887`, this design | 90 | 82.8% | 15 | 1910 s |
+
+- Not passed by its rule: quality passes (floor 39, precision at or above 70%), duplicates
+  fail (15 against a limit of 8). `dedupe/v2` merged 169 duplicates; 8 of the 15 left are
+  two findings of one file more than 5 lines apart, which the merge never compares.
+- The recall of 90 is not attributed to the design: the current engine reviews more files
+  and nominates far more candidates than 0.1.14.
+- In a 375-file PR the two looks produced 484 candidates; assessment at `concurrency = 4`
+  made it the longest case (3 h 20 min). Large changes multiply assessment work.
+- A provider outage (HTTP 503 from 01:06 on 2026-12-14) hit only that case: 287 of its 959
+  requests failed. It is counted as it is.
+
 ## Limits
 
 - 12 PRs and one judge pass per run. The judge varies by 1 to 2 golden TPs between passes
