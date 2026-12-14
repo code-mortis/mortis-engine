@@ -1,8 +1,10 @@
 # Second discovery pass
 
-A new review runs one additional discovery pass on the units whose first pass nominated
-at least one candidate. This is the `candidates` selection, and it is the default.
-`mortis review --second-pass=candidates` selects it explicitly.
+A new review gives every discovery batch a second, independent look at the same time as the
+first. This is the `parallel` selection, and it is the default since it replaced the sequential
+pass ([measurements](review-latency/22-parallel-discovery.md)).
+`mortis review --second-pass=candidates` selects the sequential pass on the units whose first pass
+nominated at least one candidate.
 `mortis review --second-pass` (or `--second-pass=all`) revisits every reviewed unit, and
 `--second-pass=off` disables the pass. The trusted committed configuration can set
 `[review].second_pass` to `"candidates"`, `"parallel"` (an independent look at the same time as the

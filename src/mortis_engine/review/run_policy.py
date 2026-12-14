@@ -16,17 +16,18 @@ from . import (
     verification,
     workflows,
 )
+from .context_package import POLICY as CONTEXT_PACKAGE_POLICY
 
 
-def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
-    """Return the policy markers and the resolved second pass of a new run.
+def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False, context_package=None):
+    """Return the policy markers and the resolved second pass and context package of a new run.
 
-    `second_pass` is the configured value, or None for the Engine default. `compares` is true when the
-    review reuses coverage from an earlier review (incremental or unchanged-tree).
+    `second_pass` and `context_package` are the configured values, or None for the Engine default.
+    `compares` is true when the review reuses coverage from an earlier review (incremental or unchanged-tree).
     """
     # Hosts call this directly, so reject values outside the repository settings.
-    settings.RepoSettings.model_validate({"review_sensitivity": review_sensitivity, "second_pass": second_pass},
-                                        strict=True)
+    settings.RepoSettings.model_validate({"review_sensitivity": review_sensitivity, "second_pass": second_pass,
+                                         "context_package": context_package}, strict=True)
     return {
         "_evidence_policy": planning.EVIDENCE_POLICY,
         "_test_target_policy": planning.TEST_TARGET_POLICY,
@@ -45,6 +46,9 @@ def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False):
         "_affected_caller_policy": planning.AFFECTED_CALLER_POLICY,
         "_assessment_attribution": assessment.ATTRIBUTION_VERSION,
         "_verification_language_policy": verification.LANGUAGE_POLICY,
+        "_context_package_policy": CONTEXT_PACKAGE_POLICY,
         # A comparison review needs the first pass only.
-        "second_pass": (False if compares else "candidates") if second_pass is None else second_pass,
+        "second_pass": (False if compares else "parallel") if second_pass is None else second_pass,
+        # The package changes only discovery requests, so a comparison review keeps it.
+        "context_package": True if context_package is None else context_package,
     }

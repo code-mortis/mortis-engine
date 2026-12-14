@@ -323,8 +323,9 @@ citation. This works without Docker; aliases and dynamic access may be missed.
 See [symbol search limits](docs/review-improvements/3-symbol-search.md).
 
 After the first analysis, a second discovery pass searches for additional candidates through the
-same analysis budget and normal assessment. By default it revisits only units whose first pass
-nominated a candidate (`--second-pass=candidates`). `--second-pass` (or `--second-pass=all`) revisits
+same analysis budget and normal assessment. A new review uses `--second-pass=parallel` by default,
+described below. `--second-pass=candidates` revisits, after the whole first pass, only units whose first
+pass nominated a candidate. `--second-pass` (or `--second-pass=all`) revisits
 every reviewed unit, and `--second-pass=off` disables the pass. `--second-pass=parallel` gives every
 batch without a planning error a second, independent look at the same time as the first, with no wait for the first pass: the
 second look gets the same request, under its own task key, and does not see the first look's
@@ -339,8 +340,9 @@ same defect can come back as two candidates in other words; the duplicate merge 
 groups them. `[review].second_pass` accepts
 `"candidates"`, `"parallel"`, `true` and `false`. A review with `--incremental` or `--skip-unchanged` runs no second
 pass unless you select one, and a selected second pass uses the full comparison. `mortis config show`
-prints `"second_pass": null` when the repository does not set it. The pass about doubles
-token use and review time. Resume retains the saved choice, and a run saved before this default keeps
+prints `"second_pass": null` when the repository does not set it. On the ReviewBench dev set the
+parallel look kept the quality of the `candidates` pass, took about a third less time and used about
+25% more tokens. Resume retains the saved choice, and a run saved before a second-pass default keeps
 no second pass. A failed second pass preserves validated first-pass results and reports incomplete analysis.
 See [the measurements](docs/second-pass.md) for limits and live results. The offline replay suite and
 recorded results are in the companion `mortis-benchmarks` project.
@@ -358,8 +360,12 @@ model can cite them as evidence but cannot report findings in them. Manifests su
 `setup.cfg` are unsupported source unless the repository rules include them. If a request does not fit the provider
 context, the package is dropped before the graph. The report lists each dropped package in
 `context_package_omissions` with the reason `provider_context_limit` or `unavailable` (a Git error,
-timeout or a tree too large to list). `--no-context-package` turns it off for one run. The setting is
-off by default; `--preview` rejects both flags.
+timeout or a tree too large to list). A new review uses the package by default; `--no-context-package` or `[review].context_package = false`
+turns it off, and `mortis config show` prints `"context_package": null` when the repository does not
+set it. Resume retains the saved choice, and a run saved before this default resumes without the
+package. Incremental and unchanged-tree reviews keep it; a branch baseline saved by an earlier
+version does not match a review with the package, so the next incremental review runs in full once. The selection rules are versioned
+(`context-package/v1`), so a saved run keeps its own. `--preview` rejects both flags.
 
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.
 
@@ -698,8 +704,13 @@ when the run resumes. `status_on_recurrence` gives the status of an earlier find
 review confirms again: a resolved finding reopens, and every other status carries over.
 
 `mortis_engine.review.run_policy.new_run` returns the policy markers and the resolved second
-pass of a new run. Pass the run's `review_sensitivity`, its configured `second_pass` (None for the
-default) and `compares=True` for an incremental or unchanged-tree review. `mortis review` uses the
+pass and context package of a new run. Pass the run's `review_sensitivity`, its configured
+`second_pass` and `context_package` (None for the defaults: `"parallel"` and on) and `compares=True`
+for an incremental or unchanged-tree review. Pass the repository's configured `context_package`:
+when omitted, None turns the package on even if `mortis.toml` sets it to false. The markers include
+`_context_package_policy`; a run
+with the package on and no marker resumes with `context-package/v1`, and an unknown value stops the
+run. `mortis review` uses the
 same function. A host saves these options with
 the run and passes them back when the run resumes, so a new run adopts each new Engine policy
 with the upgrade and a saved run keeps its own. `mortis_engine.security.check_new_secret`

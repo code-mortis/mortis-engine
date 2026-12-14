@@ -155,8 +155,10 @@ request one shorter response. Both requests use the same stage budget and output
 cap. Unknown usage keeps its reservation and blocks this recovery.
 
 Reviews from the CLI and the `review_*` Python functions run a second discovery
-pass by default. It revisits only units whose first pass nominated a candidate
-(`candidates`) and about doubles token use and review time. `--second-pass`
+look by default: `parallel`, an independent look at the same time as the first. The
+`candidates` selection revisits, after the first pass, only units whose first pass
+nominated a candidate. The context package is also on by default; set
+`[review].context_package = false` or pass `--no-context-package` to turn it off. `--second-pass`
 revisits every reviewed unit and `--second-pass=off` disables the pass.
 `[review].second_pass` accepts `"candidates"`, `"parallel"`, `true` and `false`. `parallel`
 runs an independent second look at the same time as the first, with no wait for the first pass.

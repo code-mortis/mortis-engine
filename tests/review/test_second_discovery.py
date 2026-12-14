@@ -267,9 +267,9 @@ def test_cli_flag_keeps_its_bare_form_and_accepts_the_candidates_selection():
 
 
 @pytest.mark.parametrize("overrides,expected", [
-    (None, "candidates"), ({"incremental": True}, False), ({"skip_unchanged": True}, False),
+    (None, "parallel"), ({"incremental": True}, False), ({"skip_unchanged": True}, False),
     ({"second_pass": False}, False), ({"second_pass": True}, True)])
-def test_new_review_selects_the_candidates_pass_unless_it_compares_or_opts_out(
+def test_new_review_selects_the_parallel_pass_unless_it_compares_or_opts_out(
         repo, tmp_path_factory, monkeypatch, overrides, expected):
     from mortis_engine.review import service
 
@@ -318,4 +318,4 @@ def test_comparison_setting_keeps_the_default_pass_outside_a_commit_comparison(r
     monkeypatch.setattr(engine, "run", capture)
     with pytest.raises(KeyboardInterrupt):
         service.review_local(repo, connection=CONNECTION, get_credentials=dict)
-    assert seen == ["candidates"]
+    assert seen == ["parallel"]

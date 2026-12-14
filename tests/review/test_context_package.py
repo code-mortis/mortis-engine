@@ -145,13 +145,14 @@ def test_package_sources_are_citable_but_cannot_anchor_findings(repo):
         engine.validate_result({**result, "findings": [anchored]}, batch, batch.sources, {})
 
 
-def test_package_is_off_by_default_and_leaves_requests_unchanged(repo):
+def test_package_is_off_without_the_option_and_leaves_requests_unchanged(repo):
     change(repo, FILES, ("pkg/core.py",))
     _, (default,) = packages(repo)
     _, (disabled,) = packages(repo, context_package=False)
     assert default.request == disabled.request and default.sources == disabled.sources
     assert "context_package" not in json.loads(default.request.messages[0].content)
-    assert RepoSettings().context_package is False
+    # Unset means the Engine default, which only a new review resolves; options without it get no package.
+    assert RepoSettings().context_package is None
     # Without the pinned repository the package is left out, not a failed review.
     batches = engine.prepare_batches(plan(), CONNECTION, {**OPTIONS, "context_package": True}, {})
     assert {batch.package_omission for batch in batches} == {context_package.UNAVAILABLE}
@@ -189,7 +190,8 @@ def test_resume_rebuilds_the_package_and_replays_without_dispatch(repo, monkeypa
     monkeypatch.setattr(gateway, "send", send)
     kwargs = {"connection": CONNECTION, "get_credentials": dict}
     with pytest.raises(KeyboardInterrupt):
-        review_local(repo, mode="commits", base="main", head="topic", overrides={"context_package": True}, **kwargs)
+        review_local(repo, mode="commits", base="main", head="topic",
+                     overrides={"context_package": True, "second_pass": False}, **kwargs)
     with History(repo) as history:
         run_id = history.list()[0]["id"]
     monkeypatch.setattr(engine, "run", run)

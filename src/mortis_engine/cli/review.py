@@ -325,9 +325,10 @@ def add_parser(commands):
     mode.add_argument("--all", action="store_true", help="Review all eligible tracked files at --head")
     parser.add_argument("--head", help="Branch, tag or commit (default: HEAD)")
     parser.add_argument("--second-pass", nargs="?", const="all", choices=("all", "candidates", "parallel", "off"),
-                        help="Complementary discovery pass after primary analysis (default: candidates, only where "
-                             "the first pass nominated a candidate; all: every reviewed unit; parallel: an "
-                             "independent second look at every batch, run beside the first; off: none)")
+                        help="Complementary discovery pass (default for a new review: parallel, an independent "
+                             "second look at every batch, run beside the first; none with --incremental or "
+                             "--skip-unchanged; candidates: after primary analysis, "
+                             "only where the first pass nominated a candidate; all: every reviewed unit; off: none)")
     parser.add_argument("--incremental", action=argparse.BooleanOptionalAction,
                         help="Review files changed since the previous complete branch review")
     parser.add_argument("--skip-unchanged", action=argparse.BooleanOptionalAction,
@@ -336,7 +337,8 @@ def add_parser(commands):
     parser.add_argument("--prompt-token-ceiling", type=int, help="Explicit preview-only sizing assumption (4096–2000000); never reads a saved connection")
     parser.add_argument("--graph", action="store_true", help="Include related source from the isolated local code graph parser")
     parser.add_argument("--context-package", action=argparse.BooleanOptionalAction,
-                        help="Add nearest manifests, one-hop relative imports and test support files to discovery")
+                        help="Add nearest manifests, one-hop relative imports and test support files to discovery "
+                             "(default: on for a new review)")
     for field in GRAPH_LIMIT_FLAGS:
         parser.add_argument("--graph-" + field.replace("_", "-"), type=int,
                             help=f"Override graph {field} for this run (requires --graph; positive integer)")

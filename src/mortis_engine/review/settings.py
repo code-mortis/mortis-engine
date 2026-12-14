@@ -37,7 +37,7 @@ class RepoSettings(RunLimits):
     auto_resolve: bool = False
     # "candidates" limits the second pass to units whose first pass nominated a candidate; "parallel" gives
     # every batch an independent second look that runs beside its first look.
-    # None lets a new review choose: "candidates", or no second pass for an incremental or unchanged comparison.
+    # None lets a new review choose: "parallel", or no second pass for an incremental or unchanged comparison.
     second_pass: StrictBool | Literal["candidates", "parallel"] | None = None
     incremental: bool = Field(default=False, strict=True)
     skip_unchanged: bool = Field(default=False, strict=True)
@@ -45,7 +45,8 @@ class RepoSettings(RunLimits):
     effort: Literal["low", "medium", "high"] = "medium"
     review_sensitivity: Literal["low_noise", "balanced", "broad"] = "balanced"
     # Adds nearest manifests, one-hop relative imports and test support files to each discovery request.
-    context_package: bool = Field(default=False, strict=True)
+    # None lets a new review choose: on.
+    context_package: StrictBool | None = None
     language: str = Field(default="English", min_length=1, max_length=100)
     exclusions: str = Field(default="", max_length=4000)
     background: str = Field(default="", max_length=20000)

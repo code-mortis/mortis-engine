@@ -32,6 +32,15 @@ JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 _JS_IMPORT = re.compile(r"""(?:\bfrom|\bimport|\brequire)\s*(?:\(\s*)?(["'])(\.{1,2}/[^"'\r\n]*)\1""")
 _RUBY_REQUIRE = re.compile(r"""\brequire_relative\s*(?:\(\s*)?(["'])([^"'\r\n]+)\1""")
 UNAVAILABLE = "unavailable"
+# The selection above. A run without the marker is read as v1; unreleased builds before the marker selected
+# slightly differently, so such a saved batch fails closed with a saved-input mismatch instead of resending.
+POLICY = "context-package/v1"
+
+
+def check_policy(options):
+    """Raise for a saved selection marker this Engine does not know, so the run fails closed."""
+    if options.get("_context_package_policy") not in {None, POLICY}:
+        raise ValueError("The saved context package policy is unsupported.")
 
 
 def _inventory(repo, env, sha, stopped):
@@ -159,6 +168,7 @@ def builder(repo, env, plan, options, credentials, stopped):
     The package is optional: a Git error, an oversized tree or an unreadable file leaves it out with the
     reason `unavailable` instead of failing the review. Cancellation and an expired deadline still stop it.
     """
+    check_policy(options)
     if repo is None or env is None:
         # A host that prepares batches without the pinned repository gets no package, not a failed review.
         return lambda units, present: ([], UNAVAILABLE)

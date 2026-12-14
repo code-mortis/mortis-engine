@@ -18,6 +18,7 @@ from . import (
     assessment,
     comparison,
     context,
+    context_package,
     engine,
     file_policy,
     planning,
@@ -151,6 +152,10 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_finding_merge_policy"] = (saved.get("finding_merge_policy") if saved
                                                 else new["_finding_merge_policy"])
             workflows.finding_merge_policy(options)
+            # A saved run without the marker is read as v1 (see context_package.POLICY).
+            options["_context_package_policy"] = (saved.get("context_package_policy") if saved
+                                                  else new["_context_package_policy"])
+            context_package.check_policy(options)
             options["_final_repair_policy"] = saved.get("final_repair_policy") if saved else new["_final_repair_policy"]
             if options["_final_repair_policy"] not in {None, engine.FINAL_REPAIR_POLICY}:
                 raise ValueError("The saved final repair policy is unsupported.")
@@ -179,14 +184,19 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                 }), strict=True).model_dump()
             settings.apply_overrides(options, overrides)
             default_second_pass = options["second_pass"] is None
+            default_context_package = options["context_package"] is None
             if not saved:
                 # The sensitivity and the comparison are known only after the overrides.
                 compares = snap.mode == "commits" and any(options[key] for key in settings.COMPARISON_FLAGS)
                 options.update(run_policy.new_run(review_sensitivity=options["review_sensitivity"],
-                                                  second_pass=options["second_pass"], compares=compares))
-            elif default_second_pass:
-                # A run saved before the default second pass has none.
-                options["second_pass"] = saved.get("second_pass", False)
+                                                  second_pass=options["second_pass"], compares=compares,
+                                                  context_package=options["context_package"]))
+            else:
+                # A run saved before a default existed has no second pass or context package.
+                if default_second_pass:
+                    options["second_pass"] = saved.get("second_pass", False)
+                if default_context_package:
+                    options["context_package"] = saved.get("context_package", False)
             if concurrency is not None:
                 options["concurrency"] = settings.RepoSettings.model_validate({"concurrency": concurrency}, strict=True).concurrency
             connection = effective_connection(connection, options)
@@ -240,6 +250,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     "validation_recovery_policy": options["_validation_recovery_policy"],
                     "final_repair_policy": options["_final_repair_policy"],
                     **({"second_pass": options["second_pass"]} if default_second_pass else {}),
+                    **({"context_package": options["context_package"]} if default_context_package else {}),
+                    "context_package_policy": options["_context_package_policy"],
                     "prompt_version": options["_prompt_version"],
                     "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],

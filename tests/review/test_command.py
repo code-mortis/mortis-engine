@@ -253,6 +253,8 @@ def test_scan_configuration_is_independent_and_inspectable(repo, profile, monkey
     assert cli.main(["config", "show"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["review"]["settings"]["effort"] == "low"
+    # Unset options that a new review resolves print as null.
+    assert result["review"]["settings"]["second_pass"] is None and result["review"]["settings"]["context_package"] is None
     assert result["scan"]["settings"]["concurrency"] == 5
     assert result["scan"]["settings"]["model"] == "scan-model"
 

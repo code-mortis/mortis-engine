@@ -45,7 +45,8 @@ def test_public_report_records_graph_omission_when_resuming(repo, tmp_path_facto
     monkeypatch.setattr(gateway, "send", send)
     kwargs = {"connection": {**CONNECTION, "options": {"prompt_token_ceiling": 15000}}, "get_credentials": dict}
     with pytest.raises(KeyboardInterrupt):
-        review_local(repo, mode="commits", base="main", head="topic", graph=True, **kwargs)
+        review_local(repo, mode="commits", base="main", head="topic", graph=True,
+                     overrides={"second_pass": False}, **kwargs)
     with History(repo) as history:
         run_id = history.list()[0]["id"]
 

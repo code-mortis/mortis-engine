@@ -144,7 +144,7 @@ evidence bar from before Engine 0.1.12 and never refutes. The module also export
 other statuses carry over).
 
 A host that plans its own runs takes the policy markers of a new run from
-`mortis_engine.review.run_policy.new_run(review_sensitivity=..., second_pass=..., compares=...)`,
+`mortis_engine.review.run_policy.new_run(review_sensitivity=..., second_pass=..., compares=..., context_package=...)`,
 the same function `mortis review` uses. Save the returned options with the run and
 pass them back on resume; a saved run keeps its own policies after an upgrade. The markers
 include `_assessment_order_policy` and `_finding_merge_policy`; a host that drops them resumes
