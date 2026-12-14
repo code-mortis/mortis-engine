@@ -91,6 +91,10 @@ The running request at the cancel had a reservation of 1,294,209 tokens.
 remaining candidates needed at least 31 minutes more. Most were in the serial group with
 inputs of about 200k tokens, so the real time was longer, with 9M to 14M more tokens.
 
+A later analysis of all saved runs ([7-saved-runs.md](7-saved-runs.md)) gives a better
+estimate: the full run needed about 170 to 190 minutes, against an ideal time of 37 to 50
+minutes for the work that ran.
+
 ## The second pass stopped early
 
 - Two second-pass requests timed out with unknown consumption.

@@ -17,6 +17,9 @@ numbers come from page summaries, not from full-text reads. Labels:
   verifiers.
 - No surveyed tool gives a verifier the results of all earlier verifications.
 
+Latency by change size, limits of other tools and request time are in
+[8-latency-references.md](8-latency-references.md).
+
 ## Tools
 
 | Tool | Pipeline | Verification | Latency |

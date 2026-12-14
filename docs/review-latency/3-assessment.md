@@ -69,6 +69,10 @@ Results:
 - The context of candidate n in a group holds the results of all n − 1 predecessors.
   Total input grows with the square of the group size.
 - Large changes make large groups, because citations connect files.
+- The two effects are different. The serial order costs time. The growing context costs
+  tokens, but an input of 200k tokens adds only seconds to a request
+  ([7-saved-runs.md](7-saved-runs.md),
+  [8-latency-references.md](8-latency-references.md)).
 
 Measured in the cancelled run ([1-cancelled-run.md](1-cancelled-run.md)): one group of 94
 candidates, a chain 44 deep, and a median input of 199k tokens against 11k.
@@ -76,6 +80,10 @@ candidates, a chain 44 deep, and a median input of 199k tokens against 11k.
 The purpose of these rules is correct duplicate detection. A later candidate can be
 marked `duplicate` only if it sees the earlier candidate. The rules also keep the replay
 order stable for saved runs (`replay_order`, `assessment_dispatch.py:28-43`).
+
+The duplicates are few. In 5,649 assessed candidates, assessment marked 4% as duplicates,
+and `history` and `prior_candidates` were 73.5% of the round-0 input bytes
+([11-source-requests.md](11-source-requests.md)).
 
 ## Dispatch
 
