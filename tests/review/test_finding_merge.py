@@ -20,6 +20,8 @@ from .test_execution import CONNECTION
 from .test_workflows import Session, candidate, decision, selected
 
 MERGE = {**MARKED, "_finding_merge_policy": workflows.FINDING_MERGE_POLICY}
+# The 5-line window of v1 and v2, for the cluster tests below.
+MERGE_V2 = {**MARKED, "_finding_merge_policy": "dedupe/v2"}
 SOURCE = "def inverse(value):\n    return 1 / value\n" + "".join(f"value_{index} = {index}\n" for index in range(20))
 SUMMARY = {"narrative": "Changes inversion", "groups": []}
 
@@ -111,7 +113,7 @@ def test_each_cluster_of_near_findings_gets_its_own_request(repo):
         # Every record of the request; a group can never reach a record of the other cluster.
         return {"groups": [{"ids": [record["id"] for record in context["findings"]]}]}
 
-    result, seen, _ = review(repo, lambda head: proposals(head, 2, 15, 3, 16, 9), MERGE, pick)
+    result, seen, _ = review(repo, lambda head: proposals(head, 2, 15, 3, 16, 9), MERGE_V2, pick)
     assert [[record["start_line"] for record in request["findings"]] for request in seen] == [[2, 3], [15, 16]]
     rows = result["candidates"]
     first, second, far = ("finding-" + rows[index]["id"].removeprefix("candidate-") for index in (0, 1, 4))
@@ -137,7 +139,7 @@ def test_the_most_severe_finding_of_a_group_is_kept(repo):
 @pytest.mark.parametrize("case", ["unmarked", "far", "rejected"])
 def test_no_request_without_the_marker_or_two_near_confirmed_findings(repo, case):
     lines = (2, 9) if case == "far" else (2, 3)
-    options = MARKED if case == "unmarked" else MERGE
+    options = MARKED if case == "unmarked" else MERGE_V2
     verdicts = {"Proposal 1": "rejected"} if case == "rejected" else None
     result, seen, _ = review(repo, lambda head: proposals(head, *lines), options,
                              lambda context: pytest.fail("No deduplication request may be sent"), verdicts=verdicts)
@@ -289,10 +291,18 @@ def test_a_saved_result_with_an_unmapped_id_keeps_every_finding(repo):
     assert len(result["findings"]) == 2 and [error["stage"] for error in result["stage_errors"]] == ["deduplication"]
 
 
-@pytest.mark.parametrize("policy", ["dedupe/v1", "dedupe/v2"])
+@pytest.mark.parametrize("policy", ["dedupe/v1", "dedupe/v2", "dedupe/v3"])
 def test_each_merge_policy_sends_its_own_instruction(repo, policy):
     result, seen, session = review(repo, lambda head: proposals(head, 2, 4), {**MARKED, "_finding_merge_policy": policy})
     calls = [kwargs for stage, kwargs in session.calls if stage == "assessment" and "finding" not in kwargs["context"]]
     assert len(calls) == 1 and calls[0]["instructions"] == workflows.DEDUPE_INSTRUCTIONS[policy]
-    assert workflows.FINDING_MERGE_POLICY == "dedupe/v2"
-    assert run_policy.new_run()["_finding_merge_policy"] == "dedupe/v2"
+    assert workflows.FINDING_MERGE_POLICY == "dedupe/v3"
+    assert run_policy.new_run()["_finding_merge_policy"] == "dedupe/v3"
+
+
+@pytest.mark.parametrize("policy, requests", [("dedupe/v2", 0), ("dedupe/v3", 1)])
+def test_the_cluster_window_follows_the_saved_policy(repo, policy, requests):
+    # Findings 18 lines apart: outside the 5-line window of v1/v2, inside the 50-line window of v3.
+    result, seen, _ = review(repo, lambda head: proposals(head, 2, 20), {**MARKED, "_finding_merge_policy": policy})
+    assert len(seen) == requests
+    assert len(result["findings"]) == 2

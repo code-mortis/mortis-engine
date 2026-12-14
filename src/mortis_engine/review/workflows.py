@@ -26,8 +26,10 @@ def assessment_order_policy(options):
 
 
 # Runs pinned to this policy merge near confirmed findings of one file that a model request groups as one defect.
-FINDING_MERGE_POLICY = "dedupe/v2"
+FINDING_MERGE_POLICY = "dedupe/v3"
 NEAR_LINES = 5
+# Saved runs keep the cluster window of their policy; v3 compares findings up to 50 lines apart.
+MERGE_WINDOWS = {"dedupe/v1": NEAR_LINES, "dedupe/v2": NEAR_LINES, "dedupe/v3": 50}
 # Saved runs keep the instruction of their policy; v2 also groups a cause and its consequence, or a broader report.
 DEDUPE_INSTRUCTIONS = {
     "dedupe/v1": (
@@ -45,6 +47,7 @@ DEDUPE_INSTRUCTIONS = {
         "them. Keep records apart when they need different fixes, also on the same lines. Return each group "
         "as the ids of its records, and no groups when no records are duplicates."),
 }
+DEDUPE_INSTRUCTIONS["dedupe/v3"] = DEDUPE_INSTRUCTIONS["dedupe/v2"]
 
 
 def finding_merge_policy(options):
@@ -55,8 +58,9 @@ def finding_merge_policy(options):
     return value is not None
 
 
-def _near_clusters(findings):
-    """Per file, clusters of findings chained within NEAR_LINES lines of each other, each in position order."""
+def _near_clusters(findings, window=None):
+    """Per file, clusters of findings chained within `window` lines (NEAR_LINES by default), each in position order."""
+    window = NEAR_LINES if window is None else window
     by_path = {}
     for position, finding in enumerate(findings):
         by_path.setdefault(finding["path"], []).append((position, finding))
@@ -64,7 +68,7 @@ def _near_clusters(findings):
     for path, items in by_path.items():
         current, reach = [], None
         for row in sorted(items, key=lambda row: (row[1]["start_line"], row[0])):
-            if current and row[1]["start_line"] - reach > NEAR_LINES:
+            if current and row[1]["start_line"] - reach > window:
                 clusters.append((path, current))
                 current = []
             reach = max(reach or 0, row[1]["end_line"]) if current else row[1]["end_line"]
@@ -566,7 +570,7 @@ def outcome(report):
 async def _merge_duplicates(result, options, session, prior_ids, stopped):
     """Merge new confirmed findings of one file that one assessment-stage request groups as one defect.
 
-    Each request holds one cluster of findings chained within NEAR_LINES lines, so a group cannot join
+    Each request holds one cluster of findings chained within the policy window, so a group cannot join
     distant findings. The most severe finding of a group stays (the lowest position on a tie); the
     candidates of the others point to it with `duplicate_of`. A failed, invalid or unknown-consumption
     request keeps every finding of its cluster.
@@ -580,7 +584,8 @@ async def _merge_duplicates(result, options, session, prior_ids, stopped):
     # Findings of earlier runs keep their identity and observation.
     pending = []
     for path, cluster in _near_clusters([item for item in result["findings"]
-                                         if item["id"] not in prior_ids and item["id"] in supplier]):
+                                         if item["id"] not in prior_ids and item["id"] in supplier],
+                                        MERGE_WINDOWS[options["_finding_merge_policy"]]):
         # Short request-local record IDs, mapped back below; `id` is a structural field for redaction.
         local = {f"F{index}": item["id"] for index, item in enumerate(cluster, 1)}
         # Compact records of the reported findings only; no source is supplied.
