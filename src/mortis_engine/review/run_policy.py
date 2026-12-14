@@ -19,15 +19,16 @@ from . import (
 from .context_package import POLICY as CONTEXT_PACKAGE_POLICY
 
 
-def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False, context_package=None):
-    """Return the policy markers and the resolved second pass and context package of a new run.
+def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False, context_package=None,
+            test_look=None):
+    """Return the policy markers and the resolved second pass, context package and test look of a new run.
 
-    `second_pass` and `context_package` are the configured values, or None for the Engine default.
+    `second_pass`, `context_package` and `test_look` are the configured values, or None for the Engine default.
     `compares` is true when the review reuses coverage from an earlier review (incremental or unchanged-tree).
     """
     # Hosts call this directly, so reject values outside the repository settings.
     settings.RepoSettings.model_validate({"review_sensitivity": review_sensitivity, "second_pass": second_pass,
-                                         "context_package": context_package}, strict=True)
+                                         "context_package": context_package, "test_look": test_look}, strict=True)
     return {
         "_evidence_policy": planning.EVIDENCE_POLICY,
         "_test_target_policy": planning.TEST_TARGET_POLICY,
@@ -47,8 +48,11 @@ def new_run(*, review_sensitivity="balanced", second_pass=None, compares=False, 
         "_assessment_attribution": assessment.ATTRIBUTION_VERSION,
         "_verification_language_policy": verification.LANGUAGE_POLICY,
         "_context_package_policy": CONTEXT_PACKAGE_POLICY,
+        "_test_look_policy": engine.TEST_LOOK_POLICY,
         # A comparison review needs the first pass only.
         "second_pass": (False if compares else "parallel") if second_pass is None else second_pass,
         # The package changes only discovery requests, so a comparison review keeps it.
         "context_package": True if context_package is None else context_package,
+        # Like the second pass, a comparison review has no test look by default.
+        "test_look": not compares if test_look is None else test_look,
     }

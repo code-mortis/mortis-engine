@@ -156,6 +156,9 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             options["_context_package_policy"] = (saved.get("context_package_policy") if saved
                                                   else new["_context_package_policy"])
             context_package.check_policy(options)
+            # A run saved without the marker has no test look and no test-coverage assessment rule.
+            options["_test_look_policy"] = saved.get("test_look_policy") if saved else new["_test_look_policy"]
+            engine.test_look_policy(options)
             options["_final_repair_policy"] = saved.get("final_repair_policy") if saved else new["_final_repair_policy"]
             if options["_final_repair_policy"] not in {None, engine.FINAL_REPAIR_POLICY}:
                 raise ValueError("The saved final repair policy is unsupported.")
@@ -185,18 +188,22 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
             settings.apply_overrides(options, overrides)
             default_second_pass = options["second_pass"] is None
             default_context_package = options["context_package"] is None
+            default_test_look = options["test_look"] is None
             if not saved:
                 # The sensitivity and the comparison are known only after the overrides.
                 compares = snap.mode == "commits" and any(options[key] for key in settings.COMPARISON_FLAGS)
                 options.update(run_policy.new_run(review_sensitivity=options["review_sensitivity"],
                                                   second_pass=options["second_pass"], compares=compares,
-                                                  context_package=options["context_package"]))
+                                                  context_package=options["context_package"],
+                                                  test_look=options["test_look"]))
             else:
                 # A run saved before a default existed has no second pass or context package.
                 if default_second_pass:
                     options["second_pass"] = saved.get("second_pass", False)
                 if default_context_package:
                     options["context_package"] = saved.get("context_package", False)
+                if default_test_look:
+                    options["test_look"] = saved.get("test_look", False)
             if concurrency is not None:
                 options["concurrency"] = settings.RepoSettings.model_validate({"concurrency": concurrency}, strict=True).concurrency
             connection = effective_connection(connection, options)
@@ -226,8 +233,12 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                 previous = history.previous_ids("review", scope)
                 decisions = triage_snapshot(history, "review", scope)
                 assessment_runs = history.previous_ids("assessment")
-                # The default pass keeps the comparison signature of a review without one, so it stays a valid baseline.
-                selection = comparison.decide(snap, {**options, "second_pass": False} if default_second_pass else options,
+                # A default second pass or test look is signed as off, so a default review is a valid baseline for
+                # a later comparison review, which has neither by default. Markers are signed as they are, so a
+                # baseline saved before a marker existed does not match.
+                selection = comparison.decide(snap, {**options,
+                    **({"second_pass": False} if default_second_pass else {}),
+                    **({"test_look": False} if default_test_look else {})},
                     history, previous,
                     connection=[connection_identity, connection.get("_admission_key")], profile=profile,
                     graph=graph, decisions=decisions, assessments=assessment_runs, stopped=stopped
@@ -252,6 +263,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                     **({"second_pass": options["second_pass"]} if default_second_pass else {}),
                     **({"context_package": options["context_package"]} if default_context_package else {}),
                     "context_package_policy": options["_context_package_policy"],
+                    **({"test_look": options["test_look"]} if default_test_look else {}),
+                    "test_look_policy": options["_test_look_policy"],
                     "prompt_version": options["_prompt_version"],
                     "assessment_policy": options["_assessment_policy"],
                     "affected_caller_policy": options["_affected_caller_policy"],
@@ -332,6 +345,8 @@ def review_local(repository, *, connection, get_credentials, mode="worktree", ba
                         "strategy", "reason", "baseline_run_id", "baseline_head_sha") if key in selection}
                 if "second_pass" in raw:
                     result["second_pass"] = raw["second_pass"]
+                if "test_look" in raw:
+                    result["test_look"] = raw["test_look"]
                 if "affected_callers" in raw:
                     result["affected_callers"] = raw["affected_callers"]
                 if "context_package_omissions" in raw:

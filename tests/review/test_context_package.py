@@ -191,7 +191,7 @@ def test_resume_rebuilds_the_package_and_replays_without_dispatch(repo, monkeypa
     kwargs = {"connection": CONNECTION, "get_credentials": dict}
     with pytest.raises(KeyboardInterrupt):
         review_local(repo, mode="commits", base="main", head="topic",
-                     overrides={"context_package": True, "second_pass": False}, **kwargs)
+                     overrides={"context_package": True, "second_pass": False, "test_look": False}, **kwargs)
     with History(repo) as history:
         run_id = history.list()[0]["id"]
     monkeypatch.setattr(engine, "run", run)

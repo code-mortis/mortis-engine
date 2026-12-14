@@ -25,13 +25,16 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
     Either look covers a unit, as the report does: when pass 1 completed, add the new pass-2 candidates to
     it; when pass 1 failed and pass 2 completed, the pass-2 outcome is the unit's coverage and candidates
     (the failed pass 1 still makes the run partial). In the sequential modes coverage comes from pass 1 only.
+    With `test_look` and its policy marker, each batch also gets a test-coverage look, `discovery_pass` 3,
+    dispatched with the first looks after the other looks; it never covers a unit, and its candidates join
+    only units that another look completed.
     `authorize` runs on a worker thread, possibly for
     several batches at once, before each source read that the model requests; `prepared` already holds
     the sources of the first request. A `ValueError` from it fails that batch as `source_unavailable`;
     raise `Cancelled` to stop the run.
     """
     async def run():
-        outcomes, second = {}, {}
+        outcomes, second, tests = {}, {}, {}
         active_batches = {}
         # The pass that progress shows; only the sequential second pass changes it.
         discovery_pass = 1
@@ -42,6 +45,8 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                            time.monotonic() + seconds if seconds else float("inf"))
         active = session or Session(prepared[0].connection if prepared else {}, credentials, progress=progress)
         run_id = active.run_id
+        # The same condition under which Session stops a stage after a request with unknown consumption.
+        budgeted = budget is not None or getattr(active, "scan_budget", None) is not None
         caller_sites = (plan.affected_callers or {}).get("sites", [])
         omitted_sites = {batch.units[0].key for batch in prepared if batch.affected_omission}
 
@@ -50,7 +55,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
             return stopped() or time.monotonic() >= run_deadline
 
         def results(batch):
-            return second if batch.discovery_pass == 2 else outcomes
+            return {2: second, engine.TEST_LOOK_PASS: tests}.get(batch.discovery_pass, outcomes)
 
         def record(batch, values):
             results(batch).update(values)
@@ -92,7 +97,7 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
             request = batch.request.model_copy(update={"session_id": session_id})
             sources, supporting, notices = list(batch.sources), [], []
             rounds, repairs = 0, 0
-            limit = engine.ROUNDS[batch.options["effort"]]
+            limit = engine.ROUNDS[batch.options["effort"]] if batch.source_rounds is None else batch.source_rounds
             final_repair = batch.options.get("_final_repair_policy", engine.FINAL_REPAIR_POLICY) is not None
             candidate_draft = None
             candidate_diagnostics = None
@@ -102,8 +107,10 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                     response = await active.analysis(f"{batch.key}:round:{rounds}", request, client=client,
                         timeout_at=until, token_budget=budget, stopped=cancelled)
                 except InferenceError as exc:
+                    # The supplementary test look is not split; its batch fails as output_limit.
                     if (exc.code == "output_limit" and exc.usage.total_tokens is not None
-                            and not exc.consumption_unknown and not recovered):
+                            and not exc.consumption_unknown and not recovered
+                            and batch.discovery_pass != engine.TEST_LOOK_PASS):
                         return engine._recovery_batches(batch, request, sources, batch.key)
                     if (exc.code == "malformed_response" and exc.usage.total_tokens is not None
                             and not exc.consumption_unknown and not recovered and repairs < 1
@@ -231,23 +238,50 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
 
             def first_pass_first(waiting, running, _blocked, available, _rank):
                 # Primary coverage claims slots, budget and time first: a first-pass batch parked for budget
-                # settlement or a retry delay keeps second looks queued. The sort keeps queue order in a pass.
+                # settlement or a retry delay keeps later looks queued. The sort keeps queue order in a pass,
+                # so test looks (pass 3) take slots after first and second looks.
                 parked = any(row[1].discovery_pass == 1 and row[1].key not in active_batches for row in running)
+                # Under a token budget an uncertain test look would stop later requests of the stage, so test
+                # looks wait until every first-look batch, recovery children included, has settled.
+                first_open = budgeted and any(row[1].discovery_pass == 1 for row in [*waiting, *running])
                 rows = sorted(waiting, key=lambda row: row[1].discovery_pass)
-                return [row for row in rows if row[1].discovery_pass == 1 or not parked][:available]
+                return [row for row in rows if row[1].discovery_pass == 1 or not parked
+                        and not (first_open and row[1].discovery_pass == engine.TEST_LOOK_PASS)][:available]
 
             await dispatch(pending, options.get("concurrency", 2), first_pass_first, process,
                            lambda children: children, continuous=True, on_slot=track)
 
+        def merge(unit, outcome):
+            """Add a look's candidates that are not exact repeats to a covered unit; return how many."""
+            def identity(comment):
+                return fingerprint({key: comment.get(key) for key in (
+                    "path", "source_sha", "start_line", "end_line", "content", "trigger", "consequence")})
+
+            existing = outcomes[unit.key]["comments"]
+            seen = {identity(comment) for comment in existing}
+            added = 0
+            for comment in outcome.get("comments", []):
+                candidate = identity(comment)
+                if candidate not in seen:
+                    existing.append(comment)
+                    seen.add(candidate)
+                    added += 1
+            return added
+
         mode = options.get("second_pass")
         second_batches = None
+        # A batch without a changed unit, or a full-tree review, has no test look.
+        # The marker is checked even with the look off, so an unknown one fails closed.
+        test_batches = ([look for batch in prepared if not batch.error and (look := engine.test_look(batch))]
+                        if engine.test_look_policy(options) and options.get("test_look") and not plan.limit_reason
+                        else None)
         async with gateway.http_client() as client:
             if mode == "parallel" and not plan.limit_reason:
                 # One continuous dispatch without a barrier: second looks take the slots first looks leave free.
                 second_batches = [engine.second_look(batch) for batch in prepared if not batch.error]
-                await run_batches([*prepared, *second_batches], client)
+                await run_batches([*prepared, *second_batches, *(test_batches or [])], client)
             else:
-                await run_batches(prepared, client)
+                await run_batches([*prepared, *(test_batches or [])], client)
                 if mode and not plan.limit_reason:
                     second_batches = engine.second_pass_batches(prepared, outcomes, mode)
                     discovery_pass = 2
@@ -261,11 +295,6 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                      or mode == "parallel" and second.get(unit.key, {}).get("status") == "completed"]
             second_pass = {"status": "completed" if units else "skipped", "units": [], "added_candidates": 0,
                            **({"selection": mode} if isinstance(mode, str) else {})}
-
-            def identity(comment):
-                return fingerprint({key: comment.get(key) for key in (
-                    "path", "source_sha", "start_line", "end_line", "content", "trigger", "consequence")})
-
             for unit in units:
                 outcome = second.get(unit.key, {"status": "failed", "error": "incomplete_analysis"})
                 if outcomes.get(unit.key, {}).get("status") != "completed":
@@ -281,14 +310,21 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                 if outcome["status"] != "completed":
                     second_pass["status"] = "partial"
                     continue
-                existing = outcomes[unit.key]["comments"]
-                seen = {identity(comment) for comment in existing}
-                for comment in outcome.get("comments", []):
-                    candidate = identity(comment)
-                    if candidate not in seen:
-                        existing.append(comment)
-                        seen.add(candidate)
-                        second_pass["added_candidates"] += 1
+                second_pass["added_candidates"] += merge(unit, outcome)
+        test_look = None
+        if test_batches is not None:
+            # After the second pass: a unit that either look covers is completed in `outcomes`.
+            units = [unit for batch in test_batches for unit in batch.units
+                     if outcomes.get(unit.key, {}).get("status") == "completed"]
+            test_look = {"status": "completed" if units else "skipped", "units": [], "added_candidates": 0}
+            for unit in units:
+                outcome = tests.get(unit.key, {"status": "failed", "error": "incomplete_analysis"})
+                test_look["units"].append({"key": unit.key, "path": unit.path,
+                    **{key: value for key, value in outcome.items() if key != "comments"}})
+                if outcome["status"] != "completed":
+                    test_look["status"] = "partial"
+                    continue
+                test_look["added_candidates"] += merge(unit, outcome)
         usage = active.usage("analysis")
         status, report, comments = engine._report(plan, prepared, outcomes, tokens=usage["total_tokens"])
         if second_pass is not None:
@@ -300,6 +336,14 @@ def execute(repo, env, plan, prepared, credentials, *, stopped=lambda: False, pr
                                else ("second_pass_", unit["error"]))
                 report["errors"].append({"path": unit["path"], "message": look + error})
                 report["summary"]["budget_exceeded"] |= error == "budget"
+            if failed and status == "completed":
+                status = report["manifest"]["terminal_state"] = "partial"
+        if test_look is not None:
+            report["test_look"] = test_look
+            failed = [unit for unit in test_look["units"] if unit["status"] != "completed"]
+            for unit in failed:
+                report["errors"].append({"path": unit["path"], "message": "test_look_" + unit["error"]})
+                report["summary"]["budget_exceeded"] |= unit["error"] == "budget"
             if failed and status == "completed":
                 status = report["manifest"]["terminal_state"] = "partial"
         report["usage"] = usage["requests"]

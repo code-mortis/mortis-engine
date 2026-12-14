@@ -231,6 +231,8 @@ def run(args):
         overrides["second_pass"] = {"all": True, "off": False}.get(args.second_pass, args.second_pass)
     if args.context_package is not None:
         overrides["context_package"] = args.context_package
+    if args.test_look is not None:
+        overrides["test_look"] = args.test_look
     comparison = {key: value for key in settings.COMPARISON_FLAGS if (value := getattr(args, key)) is not None}
     if comparison and (args.preview or not (args.base or args.resume)):
         raise ValueError("Incremental and unchanged-review flags require --base and cannot be used with --preview.")
@@ -250,9 +252,9 @@ def run(args):
     mode = "all" if args.all else "staged" if args.staged else "commits" if args.base else "worktree"
     if args.preview:
         if (args.resume or args.connection or args.graph or args.progress or args.output or args.second_pass
-                or args.context_package is not None or args.concurrency is not None):
+                or args.context_package is not None or args.test_look is not None or args.concurrency is not None):
             raise ValueError("--preview inspects local scope only; omit --resume, --connection, --graph, --progress, "
-                             "--output, --second-pass, --context-package and --concurrency.")
+                             "--output, --second-pass, --context-package, --test-look and --concurrency.")
         # Planning reads only max_files; other run limits would be silently ignored.
         if unused := [key for key in LIMIT_FLAGS if key != "max_files" and key in overrides]:
             raise ValueError("--preview uses no run limit other than --max-files; omit "
@@ -339,6 +341,9 @@ def add_parser(commands):
     parser.add_argument("--context-package", action=argparse.BooleanOptionalAction,
                         help="Add nearest manifests, one-hop relative imports and test support files to discovery "
                              "(default: on for a new review)")
+    parser.add_argument("--test-look", action=argparse.BooleanOptionalAction,
+                        help="Add a test-coverage discovery look to each batch (default: on for a new review; "
+                             "none with --incremental or --skip-unchanged)")
     for field in GRAPH_LIMIT_FLAGS:
         parser.add_argument("--graph-" + field.replace("_", "-"), type=int,
                             help=f"Override graph {field} for this run (requires --graph; positive integer)")

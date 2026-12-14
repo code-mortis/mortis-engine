@@ -47,6 +47,9 @@ class RepoSettings(RunLimits):
     # Adds nearest manifests, one-hop relative imports and test support files to each discovery request.
     # None lets a new review choose: on.
     context_package: StrictBool | None = None
+    # Adds a test-coverage discovery look to each batch. None lets a new review choose: on, or off for an
+    # incremental or unchanged comparison.
+    test_look: StrictBool | None = None
     language: str = Field(default="English", min_length=1, max_length=100)
     exclusions: str = Field(default="", max_length=4000)
     background: str = Field(default="", max_length=20000)

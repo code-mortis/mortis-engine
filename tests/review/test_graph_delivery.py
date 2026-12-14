@@ -46,7 +46,7 @@ def test_public_report_records_graph_omission_when_resuming(repo, tmp_path_facto
     kwargs = {"connection": {**CONNECTION, "options": {"prompt_token_ceiling": 15000}}, "get_credentials": dict}
     with pytest.raises(KeyboardInterrupt):
         review_local(repo, mode="commits", base="main", head="topic", graph=True,
-                     overrides={"second_pass": False}, **kwargs)
+                     overrides={"second_pass": False, "test_look": False}, **kwargs)
     with History(repo) as history:
         run_id = history.list()[0]["id"]
 

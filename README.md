@@ -367,6 +367,42 @@ package. Incremental and unchanged-tree reviews keep it; a branch baseline saved
 version does not match a review with the package, so the next incremental review runs in full once. The selection rules are versioned
 (`context-package/v1`), so a saved run keeps its own. `--preview` rejects both flags.
 
+`--test-look` (or `[review].test_look = true`) gives every batch without a planning error a third,
+specialist discovery look that checks only test coverage: new or changed behavior that no test
+exercises although the project tests comparable behavior, and changed tests that cannot fail for the
+defect they target. It looks only at units that carry a change: affected-caller units of deleted
+files and full-tree source units stay as `context_units`, a batch without a changed unit gets no
+test look, and an `--all` review gets none. It is the first request under its own task key with
+added instructions and one evidence round. It runs in the same dispatch as the first looks; with
+`candidates` or `all` it runs before the sequential second pass. Without a token budget, a test look
+takes a free slot after waiting first and second looks, so it can run while a first look is still
+reading source. With a token budget (`token_budget`), a test look starts only after every first-look
+batch, including its split recovery requests, has finished, so it cannot take budget from primary
+coverage, and a test look whose token use becomes unknown cannot stop a first look. It reports at most
+four findings, and the Engine sets their `category` to `"test-coverage"`; under this policy a finding
+of another look with that category becomes `"testing"`, so only test-look candidates carry it. The
+look never provides coverage: its candidates join only units that another look completed, and exact
+repeats merge. The report's `test_look` object has the shape of `second_pass` (`status`, `units`,
+`added_candidates`). Its `status` is `skipped` when no batch has a changed unit or no other look
+completed a changed unit. The object is absent when the look is off, the run has no `test-look/v1`
+marker or the review reached a file limit. A failed test look makes the review partial with a
+`test_look_<error>` error, as a failed second look does, so the review cannot serve as a comparison
+baseline, `fully_covered` is false and `verified_fixes` is empty. A test look that exceeds its output allowance fails instead
+of being split. In assessment, a `"test-coverage"` candidate is judged as a coverage claim: correct
+behavior of the code under test is not counterevidence, and assessment rejects it when a supplied test
+covers the behavior, the behavior is not new or changed, or the project has no tests for comparable
+behavior. The look is new and not yet confirmed by the ReviewBench benchmark. A new review uses it by
+default, except with `--incremental` or `--skip-unchanged`; `--no-test-look` or
+`[review].test_look = false` turns it off, and `mortis config show` prints `"test_look": null` when the
+repository does not set it. A default review records its test look as off in the comparison
+signature, so a later default incremental review can reuse it. An explicit test look in an
+incremental or unchanged-tree review is part of the signature: a baseline without the same explicit
+choice is an `incompatible_baseline`, and the review runs in full. The version marker is part of
+the signature too, so a branch baseline saved by an earlier version does not match, and the next
+incremental review runs in full once. The look and its assessment rule are versioned
+(`test-look/v1`): resume retains the saved choice, and a run saved without the version resumes
+without the look and without the assessment rule. `--preview` rejects both flags.
+
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.
 
 A review report also states what a host publishes, so the host does not repeat these rules. `open_findings` lists each open finding as `{"id", "severity"}`: the open findings of this run, then the open findings of earlier runs that this run did not report again. `earlier_open_findings` holds the saved finding of each earlier one, with `source_sha`, the commit where it was observed. `fully_covered` is true when every selected file was reviewed or reused, and no file, stage or affected caller review failed. `verified_fixes` lists `{"id", "source_sha"}` for each earlier finding that this run resolved after a completed `fixed` verification at its head. It is empty when coverage was waived or the review is incomplete for another reason than an uncertain verdict. A dismissal recorded after the review does not change these fields; `mortis findings` shows the current decisions. Reports saved before 0.1.21 do not have these fields.
@@ -710,7 +746,9 @@ for an incremental or unchanged-tree review. Pass the repository's configured `c
 when omitted, None turns the package on even if `mortis.toml` sets it to false. The markers include
 `_context_package_policy`; a run
 with the package on and no marker resumes with `context-package/v1`, and an unknown value stops the
-run. `mortis review` uses the
+run. Pass the configured `test_look` too (None for the default: on, off when `compares=True`); the
+marker `_test_look_policy` (`test-look/v1`) enables both the look and its assessment rule, so a run
+without it has neither, and an unknown value stops the run, also when `test_look` is off. `mortis review` uses the
 same function. A host saves these options with
 the run and passes them back when the run resumes, so a new run adopts each new Engine policy
 with the upgrade and a saved run keeps its own. `mortis_engine.security.check_new_secret`
@@ -744,7 +782,9 @@ A host can also run the workflows themselves on its own jobs and storage:
   result arrives. With `second_pass = "parallel"`, a pass-2 result can arrive before the pass-1
   result of the same unit, and its unit can still fail in pass 1. Key saved results by unit and
   pass. A unit is covered when either pass completes; when pass 1 fails and pass 2 completes, the
-  pass-2 result is the unit's coverage and candidates. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
+  pass-2 result is the unit's coverage and candidates. With `test_look`, a test-look result arrives
+  with `discovery_pass` 3; it never covers a unit, and the Engine adds its candidates only to a unit
+  that pass 1 or 2 completed. `scan(on_unit=...)` calls `on_unit(event)` for each analyzed unit, assessed candidate
   and verification; `event["stage"]` tells them apart. `execute(authorize=...)` runs on a worker thread
   before each source read that the model requests.
 - **Host inputs.** `planning.plan_review(rules=..., instructions_for=..., batch_by_file=...)`,

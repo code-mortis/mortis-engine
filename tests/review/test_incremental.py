@@ -582,3 +582,20 @@ def test_resume_of_a_run_planned_before_key_files_were_excluded_never_sends_them
     assert report["status"] == "completed" and sorted(paths(report, "completed")) == comparison_repo
     assert "deploy/id_rsa" in {row["path"] for row in report["excluded_files"]}
     assert "deploy/id_rsa" not in {unit["path"] for units in requests["analysis"] for unit in units}
+
+
+def test_test_look_choice_is_part_of_the_comparison_signature(repo, comparison_repo, provider, connection):
+    def review(**overrides):
+        return review_commits(repo, base="main", connection=connection, get_credentials=dict, overrides=overrides)
+
+    # A default review signs its test look as off, so a default incremental review can reuse it.
+    assert "test_look" in review()
+    commit(repo, {"a.py": "a = 2\n"})
+    assert review(incremental=True)["comparison"]["strategy"] == "incremental"
+    # An explicit test look needs a baseline with the same choice.
+    commit(repo, {"b.py": "b = 2\n"})
+    explicit = review(incremental=True, test_look=True)
+    assert explicit["comparison"] == {**explicit["comparison"], "strategy": "full", "reason": "incompatible_baseline"}
+    assert explicit["test_look"]["status"] == "completed"
+    commit(repo, {"c.py": "c = 2\n"})
+    assert review(incremental=True, test_look=True)["comparison"]["strategy"] == "incremental"

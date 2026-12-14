@@ -29,6 +29,15 @@ _SCOPE_REJECT = "Reject speculative future changes and disproven claims."
 _V1_MISSING = "Missing necessary context means uncertain. "
 _V2_MISSING = ("Missing context that could rebut the defect means uncertain; missing context that only fails to "
                "further confirm a likely defect does not. ")
+# Runs pinned to engine.TEST_LOOK_POLICY add this to test-look candidates (engine.TEST_COVERAGE_CATEGORY).
+TESTING_INSTRUCTIONS = (
+    " This candidate alleges missing or ineffective test coverage, not a runtime defect. The required behavior is a "
+    "test that exercises the named new or changed behavior and can fail when it breaks. Confirm when the supplied "
+    "source shows that behavior and no supplied test exercises it in that way. Correct behavior of the code under "
+    "test is not counterevidence. Reject when a supplied test covers the behavior, when the behavior is not new or "
+    "changed by this pull request, or when the project has no tests for comparable behavior; if the test files that "
+    "could cover it are not supplied, request them in required_paths or return uncertain."
+)
 DELETED_FILE_INSTRUCTIONS = (
     " The finding concerns a possible dependency on a deleted or renamed file. "
     "Check reachability, replacement modules, aliases and working fallbacks. A matching "
@@ -82,6 +91,8 @@ def instructions(options, context, snapshot=None, *, version=ASSESSMENT_POLICY):
         text += assessment.AFFECTED_CHANGE_INSTRUCTIONS
     if options.get("review_mode") == "all":
         text = text.replace("introduced by the change", "present in the supplied snapshot")
+    if engine.test_look_policy(options) and (snapshot or {}).get("category") == engine.TEST_COVERAGE_CATEGORY:
+        text += TESTING_INSTRUCTIONS
     return text
 
 

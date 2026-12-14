@@ -69,7 +69,9 @@ def test_deleted_script_from_preview_through_assessment(repo, profile, monkeypat
     assert cli.main(args) == 0
     result = json.loads(capsys.readouterr().out)
     # The default second pass revisits the unit that has a candidate and repeats the same finding.
+    # A caller-only unit carries no change, so it gets no test look.
     assert seen == ["analysis", "analysis", "assessment", "summary"]
+    assert result["test_look"] == {"status": "skipped", "units": [], "added_candidates": 0}
     assert result["status"] == result["workflow_status"] == "completed"
     assert result["coverage"]["completed"] == []
     assert result["affected_callers"]["sites"][0]["status"] == "completed"

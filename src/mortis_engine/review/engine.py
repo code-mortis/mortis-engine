@@ -33,6 +33,24 @@ MAX_REPAIR_DRAFT_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 20_000_000
 MAX_READ_LINES = 400
 ROUNDS = {"low": 1, "medium": 2, "high": 4}
+# Versions the test-coverage look and its assessment rule; runs saved without it have neither.
+TEST_LOOK_POLICY = "test-look/v1"
+TEST_LOOK_PASS = 3
+TEST_LOOK_ROUNDS = 1
+# Only the Engine sets this category, on test-look findings; under the policy a model's own use of it in
+# another look becomes "testing", so assessment can tell test-look candidates apart.
+TEST_COVERAGE_CATEGORY = "test-coverage"
+TEST_LOOK_INSTRUCTIONS = (
+    " This is a specialist discovery request for test coverage, not the general review. First list the behavior "
+    "that the change adds or changes in the assigned units: new branches and conditions, error and null paths, "
+    "limits and clamps, flags and options, and new or changed response fields. Then check the tests in the assigned "
+    "units, context_package and supporting source. Report a finding only when such behavior has no test that "
+    "exercises it although the project tests comparable behavior or the change adds tests, or when a changed test "
+    "cannot fail for the defect it targets, for example because it only covers the trivial case. Anchor each "
+    "finding at the lines of the untested behavior in its assigned unit; anchor it in a test only when the defect "
+    "is in that test. Do not report runtime defects, style or documentation in this request. Report at most 4 "
+    "findings, the most important first. An empty result is valid. Keep the original scope and evidence requirements."
+)
 # A full-tree review reports defects present at the revision, so change activation does not apply.
 ACTIVATION_SENTENCE = (
     "A changed caller, lock, contract or control flow can activate a failure on an unchanged line of the "
@@ -197,6 +215,8 @@ class PreparedBatch:
     affected_omission: str | None = None
     discovery_pass: int = 1
     package_omission: str | None = None
+    # Evidence rounds of this batch; None uses ROUNDS for the run's effort.
+    source_rounds: int | None = None
 
 
 def _source(revision, path, start, end, text):
@@ -499,6 +519,10 @@ def validate_result(data, batch, sources, credentials, stopped=lambda: False):
                 comment["affected_triggers"] = triggers
         if unit.caller_only:
             comment["caller_only"] = True
+        if batch.discovery_pass == TEST_LOOK_PASS:
+            comment["category"] = TEST_COVERAGE_CATEGORY
+        elif comment["category"] == TEST_COVERAGE_CATEGORY and test_look_policy(batch.options):
+            comment["category"] = "testing"
         comments.append(comment)
     return context.sanitize({"kind": "final", "completed_units": value.completed_units, "comments": comments}, credentials, stopped)
 
@@ -737,6 +761,40 @@ def second_look(batch):
         "output_schema": output_schema(key, batch.units, source_code_policy=batch.source_code_policy),
         "session_id": key})
     return replace(batch, key=key, request=request, discovery_pass=2)
+
+
+def test_look_policy(options):
+    """Return whether the run has the test look and its assessment rule; an unknown marker fails closed."""
+    value = options.get("_test_look_policy")
+    if value not in {None, TEST_LOOK_POLICY}:
+        raise ValueError("The saved test look policy is unsupported.")
+    return value is not None
+
+
+def test_look(batch):
+    """A test-coverage look at the first-pass request under its own task key, with one evidence round.
+
+    It covers only units that carry a change; the others stay as context_units. Returns None when no unit
+    carries one: a full-tree review or a batch of caller-only and source-only units.
+    """
+    units = [unit for unit in batch.units if not (unit.caller_only or unit.source_only)]
+    if batch.options.get("review_mode") == "all" or not units:
+        return None
+    key = batch.key + ":look:tests"
+    keys = {unit.key for unit in units}
+    payload = json.loads(batch.request.messages[0].content)
+    payload.update(task_key=key, remaining_source_rounds=TEST_LOOK_ROUNDS,
+                   assigned_units=[unit for unit in payload["assigned_units"] if unit["key"] in keys])
+    if len(units) != len(batch.units):
+        payload["context_units"] = payload.get("context_units", []) + [
+            unit for unit in json.loads(batch.request.messages[0].content)["assigned_units"] if unit["key"] not in keys]
+    request = batch.request.model_copy(update={
+        "messages": [Message(role="user", content=json.dumps(payload, ensure_ascii=False))],
+        "output_schema": output_schema(key, units, source_code_policy=batch.source_code_policy),
+        "instructions": batch.request.instructions + TEST_LOOK_INSTRUCTIONS,
+        "session_id": key})
+    return replace(batch, key=key, units=units, request=request, discovery_pass=TEST_LOOK_PASS,
+                   source_rounds=TEST_LOOK_ROUNDS)
 
 
 def _completed_outcomes(result, batch):
