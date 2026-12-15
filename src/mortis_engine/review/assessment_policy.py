@@ -29,7 +29,7 @@ _SCOPE_REJECT = "Reject speculative future changes and disproven claims."
 _V1_MISSING = "Missing necessary context means uncertain. "
 _V2_MISSING = ("Missing context that could rebut the defect means uncertain; missing context that only fails to "
                "further confirm a likely defect does not. ")
-# Runs pinned to engine.TEST_LOOK_POLICY add this to test-look candidates (engine.TEST_COVERAGE_CATEGORY).
+# Runs with a test-look marker (engine.TEST_LOOK_POLICIES) add this to test-look candidates (engine.TEST_COVERAGE_CATEGORY).
 TESTING_INSTRUCTIONS = (
     " This candidate alleges missing or ineffective test coverage, not a runtime defect. The required behavior is a "
     "test that exercises the named new or changed behavior and can fail when it breaks. Confirm when the supplied "

@@ -33,8 +33,10 @@ MAX_REPAIR_DRAFT_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 20_000_000
 MAX_READ_LINES = 400
 ROUNDS = {"low": 1, "medium": 2, "high": 4}
-# Versions the test-coverage look and its assessment rule; runs saved without it have neither.
-TEST_LOOK_POLICY = "test-look/v1"
+# Versions the test-coverage look and its assessment rule; runs saved without it have neither. v2 also loads
+# the current files a test-look candidate cites into its first assessment round; v1 runs keep the same look.
+TEST_LOOK_POLICY = "test-look/v2"
+TEST_LOOK_POLICIES = {"test-look/v1", TEST_LOOK_POLICY}
 TEST_LOOK_PASS = 3
 TEST_LOOK_ROUNDS = 1
 # Only the Engine sets this category, on test-look findings; under the policy a model's own use of it in
@@ -766,7 +768,7 @@ def second_look(batch):
 def test_look_policy(options):
     """Return whether the run has the test look and its assessment rule; an unknown marker fails closed."""
     value = options.get("_test_look_policy")
-    if value not in {None, TEST_LOOK_POLICY}:
+    if value is not None and value not in TEST_LOOK_POLICIES:
         raise ValueError("The saved test look policy is unsupported.")
     return value is not None
 

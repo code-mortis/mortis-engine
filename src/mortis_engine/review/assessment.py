@@ -5,8 +5,8 @@ import json
 from pydantic import Field, ValidationError
 
 from . import context as review_context
+from . import engine, source_lines, verification
 from . import source as git_source
-from . import source_lines, verification
 from .errors import ReviewStopped
 from .planning import fingerprint, supports_test_evidence
 from .workflow_contracts import AssessmentResult
@@ -15,6 +15,10 @@ LEGACY_ATTRIBUTION_VERSION = "merge-base/v1"
 ATTRIBUTION_VERSION = "merge-base/v2"
 # Runs pinned to this policy supply each earlier assessment once; unmarked runs and hosts keep the repeated form.
 HISTORY_CONTEXT_POLICY = "single-history/v1"
+# Under engine.TEST_LOOK_POLICY, the most cited current files a test-look candidate's first round receives.
+MAX_CITED_TESTS = 4
+# Their total UTF-8 source bytes, so later required_paths requests keep room within the context limit.
+MAX_CITED_TEST_BYTES = 256 * 1024
 
 INSTRUCTIONS = (
     "Adjudicate only the supplied proposed finding; do not search for additional findings. "
@@ -322,6 +326,11 @@ def build_context(repo, env, run, snapshot, previous, stopped):
         "rules": rules,
         "language": run.config["settings"]["language"],
     })
+    # v1 runs keep their saved first round; under v2 the cited test files arrive without a required_paths round.
+    if (engine.test_look_policy(run.config["settings"])
+            and run.config["settings"].get("_test_look_policy") == engine.TEST_LOOK_POLICY
+            and snapshot.get("category") == engine.TEST_COVERAGE_CATEGORY):
+        _cited_tests(repo, env, run, context, snapshot, stopped)
     check_context_size(context)
     return context
 
@@ -332,8 +341,67 @@ def check_context_size(context):
         raise ValueError(f"Assessment evidence requires {size:,} bytes; context limit is {limit:,} bytes. "
                          "Necessary evidence was not truncated.")
 
+def _permitted(repo, env, run, context, paths, stopped):
+    """Return the paths whose current source the review scope permits, less the context's excluded paths."""
+    allowed = verification.filter_context(repo, env, dict.fromkeys(paths, "# context\n"), run.config["settings"],
+                                          stopped, base_sha=run.base_sha, head_sha=run.head_sha)
+    return allowed - set(context.get("excluded_paths", []))
+
+
+def _check_source_count(context, allowed):
+    count = len(allowed | context["sources"].get("current", {}).keys())
+    if context.get("attribution"):
+        count += sum(len(sources) for revision, sources in context["sources"].items() if revision != "current")
+    if count > 100:
+        raise ValueError("Assessment exceeds its 100-source-file evidence limit.")
+
+
+def _add_current(repo, env, run, context, path, stopped):
+    """Supply a permitted path's current source and PR diff within the context size limit."""
+    source = verification.read_requested_source(repo, env, run.head_sha, path, run.config["settings"], stopped,
+                                                revision="current", field="required_paths",
+                                                base_sha=run.base_sha, head_sha=run.head_sha)
+    context["sources"].setdefault("current", {})[path] = source
+    context["diff"] += git_source.git(repo, env, "diff", "--no-ext-diff", "--no-textconv", "--unified=5",
+                               f"{run.base_sha}...{run.head_sha}", "--", path, stopped=stopped)
+    check_context_size(context)
+
+
+def _cited_tests(repo, env, run, context, snapshot, stopped):
+    """Supply up to MAX_CITED_TESTS current files a test-look candidate cites, through the required_paths checks.
+
+    Citations are model output: a cited path that is invalid, excluded, unsupported, missing, over the source-file
+    limit, over MAX_CITED_TEST_BYTES, too large for the context or already supplied is skipped without feedback, and
+    the model can still request files in required_paths.
+    """
+    supplied = context["sources"].setdefault("current", {})
+    cited = dict.fromkeys(item.get("path") for item in snapshot.get("evidence") or []
+                          if isinstance(item, dict) and item.get("revision") == run.head_sha)
+    added, remaining = 0, MAX_CITED_TEST_BYTES
+    for path in cited:
+        if added == MAX_CITED_TESTS:
+            break
+        if not isinstance(path, str) or path in supplied:
+            continue
+        diff = context["diff"]
+        try:
+            git_source.repository_path(path)
+            if path not in _permitted(repo, env, run, context, {path}, stopped):
+                continue
+            _check_source_count(context, {path})
+            _add_current(repo, env, run, context, path, stopped)
+            size = len(supplied[path].encode())
+            if size > remaining:
+                raise ValueError("The cited file exceeds the remaining preload budget.")
+            added, remaining = added + 1, remaining - size
+        except ReviewStopped:
+            raise
+        except ValueError:
+            supplied.pop(path, None)
+            context["diff"] = diff
+
+
 def expand_context(repo, env, run, context, paths, stopped):
-    scope = {"base_sha": run.base_sha, "head_sha": run.head_sha}
     for path in paths:
         git_source.repository_path(path)
     repeated = set(paths) & context["sources"].get("current", {}).keys()
@@ -341,24 +409,13 @@ def expand_context(repo, env, run, context, paths, stopped):
     if not requested:
         raise verification.ResultValidationError("The AI requested source files it had already received.",
             review_context.evidence_feedback(paths, "required_paths"))
-    allowed = verification.filter_context(repo, env, dict.fromkeys(requested, "# context\n"),
-                                          run.config["settings"], stopped, **scope)
-    allowed -= set(context.get("excluded_paths", []))
+    allowed = _permitted(repo, env, run, context, requested, stopped)
     excluded = requested - allowed
     if excluded:
         context["excluded_paths"] = sorted(set(context.get("excluded_paths", [])) | excluded)
-    count = len(allowed | context["sources"].get("current", {}).keys())
-    if context.get("attribution"):
-        count += sum(len(sources) for revision, sources in context["sources"].items() if revision != "current")
-    if count > 100:
-        raise ValueError("Assessment exceeds its 100-source-file evidence limit.")
+    _check_source_count(context, allowed)
     for path in sorted(allowed):
-        source = verification.read_requested_source(repo, env, run.head_sha, path, run.config["settings"], stopped,
-                                                    revision="current", field="required_paths", **scope)
-        context["sources"].setdefault("current", {})[path] = source
-        context["diff"] += git_source.git(repo, env, "diff", "--no-ext-diff", "--no-textconv", "--unified=5",
-                                   f"{run.base_sha}...{run.head_sha}", "--", path, stopped=stopped)
-        check_context_size(context)
+        _add_current(repo, env, run, context, path, stopped)
     check_context_size(context)
     if excluded:
         raise verification.ResultValidationError("Necessary assessment evidence is excluded or unsupported by the review scope: "

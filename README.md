@@ -384,14 +384,21 @@ of another look with that category becomes `"testing"`, so only test-look candid
 look never provides coverage: its candidates join only units that another look completed, and exact
 repeats merge. The report's `test_look` object has the shape of `second_pass` (`status`, `units`,
 `added_candidates`). Its `status` is `skipped` when no batch has a changed unit or no other look
-completed a changed unit. The object is absent when the look is off, the run has no `test-look/v1`
+completed a changed unit. The object is absent when the look is off, the run has no test-look
 marker or the review reached a file limit. A failed test look makes the review partial with a
 `test_look_<error>` error, as a failed second look does, so the review cannot serve as a comparison
 baseline, `fully_covered` is false and `verified_fixes` is empty. A test look that exceeds its output allowance fails instead
 of being split. In assessment, a `"test-coverage"` candidate is judged as a coverage claim: correct
 behavior of the code under test is not counterevidence, and assessment rejects it when a supplied test
 covers the behavior, the behavior is not new or changed, or the project has no tests for comparable
-behavior. The look is new and not yet confirmed by the ReviewBench benchmark. A new review uses it by
+behavior. Its first assessment round also receives the current source and diff of up to four other
+files that the candidate's evidence cites at the head revision, usually the tests, in citation order,
+with at most 256 KiB of preloaded source in total. Each passes the checks of a `required_paths`
+request. A cited file is skipped without feedback, and can still be requested, when its path is
+invalid, it is excluded or outside the review scope, it is missing, it would exceed the
+100-source-file limit or the remaining preload budget, it is too large for the context, or it is
+already supplied. The preloaded files stay in every assessment request of that candidate, so each
+request can carry up to four extra files. The look is new and not yet confirmed by the ReviewBench benchmark. A new review uses it by
 default, except with `--incremental` or `--skip-unchanged`; `--no-test-look` or
 `[review].test_look = false` turns it off, and `mortis config show` prints `"test_look": null` when the
 repository does not set it. A default review records its test look as off in the comparison
@@ -400,8 +407,9 @@ incremental or unchanged-tree review is part of the signature: a baseline withou
 choice is an `incompatible_baseline`, and the review runs in full. The version marker is part of
 the signature too, so a branch baseline saved by an earlier version does not match, and the next
 incremental review runs in full once. The look and its assessment rule are versioned
-(`test-look/v1`): resume retains the saved choice, and a run saved without the version resumes
-without the look and without the assessment rule. `--preview` rejects both flags.
+(`test-look/v2`): resume retains the saved choice, and a run saved without the version resumes
+without the look and without the assessment rule. A run saved under `test-look/v1` resumes with the
+same look and rule but without the cited files in the first assessment round. `--preview` rejects both flags.
 
 The report includes commit IDs, findings, evidence, file and unit coverage, errors and token usage. A file counts as fully reviewed in the current run only when all assigned units pass validation. Incremental and unchanged reviews identify reused coverage in `coverage.reused` and link to the prior run in `comparison`. Missing token usage is reported as unknown. JSON on stdout uses `mortis.review/v1`. Progress goes to stderr. Exit status 0 indicates completed analysis, no eligible changes or an unchanged comparison. Exit status 2 indicates partial coverage or a file-limit skip, and 1 indicates failure. Every command also returns exit status 2 for a command usage error, such as an unknown flag, a missing required flag or an invalid flag value; it then prints a usage message on stderr and no JSON on stdout. An unsupported flag combination returns 1 with an error on stderr. Findings are available even in a partial report. The text report's coverage line counts files reviewed in this run and files whose coverage was reused from the prior run.
 
@@ -747,8 +755,8 @@ when omitted, None turns the package on even if `mortis.toml` sets it to false. 
 `_context_package_policy`; a run
 with the package on and no marker resumes with `context-package/v1`, and an unknown value stops the
 run. Pass the configured `test_look` too (None for the default: on, off when `compares=True`); the
-marker `_test_look_policy` (`test-look/v1`) enables both the look and its assessment rule, so a run
-without it has neither, and an unknown value stops the run, also when `test_look` is off. `mortis review` uses the
+marker `_test_look_policy` (`test-look/v2`; saved `test-look/v1` runs keep their first assessment
+round without cited files) enables both the look and its assessment rule, so a run without it has neither, and an unknown value stops the run, also when `test_look` is off. `mortis review` uses the
 same function. A host saves these options with
 the run and passes them back when the run resumes, so a new run adopts each new Engine policy
 with the upgrade and a saved run keeps its own. `mortis_engine.security.check_new_secret`

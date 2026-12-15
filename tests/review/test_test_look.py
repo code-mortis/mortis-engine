@@ -10,12 +10,25 @@ import pytest
 from mortis_engine import gateway
 from mortis_engine.history import History
 from mortis_engine.llm_http import InferenceError
-from mortis_engine.review import assessment_policy, engine, execution, run_policy, service
+from mortis_engine.review import (
+    assessment,
+    assessment_policy,
+    engine,
+    execution,
+    run_policy,
+    service,
+    source,
+    verification,
+    workflows,
+)
+from mortis_engine.review.errors import ReviewStopped
 from mortis_engine.review.settings import RepoSettings
 from mortis_engine.schemas import Usage
 
 from .git_helpers import commit
+from .test_attribution import run_for
 from .test_execution import CONNECTION, OPTIONS, draft_finding, final, plan
+from .test_workflows import Session, decision
 
 LOOK = {**OPTIONS, "test_look": True, "_test_look_policy": engine.TEST_LOOK_POLICY, "concurrency": 1}
 
@@ -38,7 +51,7 @@ def is_test_look(request):
     ({"compares": True, "test_look": True}, True)])
 def test_new_run_resolves_the_test_look(arguments, expected):
     options = run_policy.new_run(**arguments)
-    assert options["test_look"] is expected and options["_test_look_policy"] == "test-look/v1"
+    assert options["test_look"] is expected and options["_test_look_policy"] == "test-look/v2"
 
 
 @pytest.mark.parametrize("value", ["yes", 1])
@@ -62,8 +75,10 @@ def test_cli_flag_sets_the_override():
 
 def test_an_unknown_test_look_policy_fails_closed():
     with pytest.raises(ValueError, match="test look policy"):
-        engine.test_look_policy({"_test_look_policy": "test-look/v2"})
+        engine.test_look_policy({"_test_look_policy": "test-look/v3"})
     assert engine.test_look_policy({}) is False
+    # A run saved under v1 keeps the look and its rule.
+    assert engine.test_look_policy({"_test_look_policy": "test-look/v1"}) is True
 
 
 def test_test_look_batch_is_the_first_request_with_its_own_task_and_one_round():
@@ -332,3 +347,117 @@ def test_a_run_saved_without_the_marker_resumes_without_the_test_look(repo, monk
     with pytest.raises(ValueError, match="test look policy"):
         resume({**saved, "test_look_policy": "test-look/v0"})
     assert len(seen) == 2
+
+
+APP = "def clamp(value):\n    return max(0, value)\n"
+NO_HISTORY = {"findings": [], "prior_candidates": []}
+
+
+def coverage_repo(repo, extra=None):
+    base = commit(repo, {"app.py": "def clamp(value):\n    return value\n",
+                         "tests/test_app.py": "def test_clamp():\n    assert True\n"})
+    head = commit(repo, {"app.py": APP, "tests/test_app.py": "def test_clamp():\n    assert clamp(1) == 1\n",
+                         **(extra or {})})
+    return base, head
+
+
+def coverage_candidate(head, *paths, category=engine.TEST_COVERAGE_CATEGORY, revision=None):
+    return {"path": "app.py", "start_line": 2, "end_line": 2, "content": "No test covers the clamp",
+            "existing_code": "    return max(0, value)", "source_sha": head, "severity": "medium",
+            "category": category, "evidence": [
+                {"revision": revision or head, "path": path, "start_line": 1, "end_line": 1, "quote": "x"}
+                for path in ("app.py", *paths)]}
+
+
+def coverage_context(repo, base, head, snapshot, policy=engine.TEST_LOOK_POLICY, **options):
+    run = run_for(base, head, _test_look_policy=policy, **options)
+    with source.local_repository(repo) as (isolated, env):
+        return assessment.build_context(isolated, env, run, snapshot, NO_HISTORY, lambda: False)
+
+
+def test_v2_supplies_cited_test_files_in_the_first_assessment_round(repo):
+    base, head = coverage_repo(repo)
+    calls = []
+
+    def respond(stage, context):
+        calls.append(context)
+        return decision(verdict="uncertain", relationship="uncertain")
+
+    run = run_for(base, head, _test_look_policy=engine.TEST_LOOK_POLICY)
+    with source.local_repository(repo) as (isolated, env):
+        asyncio.run(workflows._assess(isolated, env, run, coverage_candidate(head, "tests/test_app.py"),
+                                      NO_HISTORY, Session(respond)))
+    first = calls[0]
+    assert list(first["sources"]["current"]) == ["app.py", "tests/test_app.py"]
+    assert first["sources"]["current"]["tests/test_app.py"] == "def test_clamp():\n    assert clamp(1) == 1\n"
+    assert "+++ b/app.py" in first["diff"] and "+++ b/tests/test_app.py" in first["diff"]
+    assert len(calls) == 1
+
+
+def test_v2_skips_unavailable_cited_paths_without_error(repo):
+    big = "x = 1\n" * 300_000
+    base, head = coverage_repo(repo, {"private/test_app.py": "def test_private():\n    pass\n",
+                                      ".env": "TOKEN=fixture\n", "tests/test_big.py": big})
+    cited = ["private/test_app.py", "../outside.py", ".env", "tests/test_missing.py", "app.py",
+             "tests/test_big.py", "tests/test_app.py"]
+    snapshot = coverage_candidate(head, *cited)
+    context = coverage_context(repo, base, head, snapshot, exclusions="private/**")
+    assert list(context["sources"]["current"]) == ["app.py", "tests/test_app.py"]
+    assert context["diff"].count("+++ b/") == 2 and "test_big.py" not in context["diff"]
+    # A skipped citation adds no exclusion or feedback; the model can still request it.
+    unmarked = coverage_context(repo, base, head, snapshot, policy=None, exclusions="private/**")
+    assert context["excluded_paths"] == unmarked["excluded_paths"] and "validation_feedback" not in context
+
+
+def test_v2_supplies_at_most_four_cited_files_in_citation_order(repo):
+    tests = {f"tests/test_{name}.py": f"def test_{name}():\n    pass\n" for name in "fedcba"}
+    base, head = coverage_repo(repo, tests)
+    context = coverage_context(repo, base, head, coverage_candidate(head, "tests/test_f.py", *tests))
+    assert list(context["sources"]["current"]) == [
+        "app.py", "tests/test_f.py", "tests/test_e.py", "tests/test_d.py", "tests/test_c.py"]
+
+
+@pytest.mark.parametrize("policy,category,revision", [
+    ("test-look/v1", engine.TEST_COVERAGE_CATEGORY, None), (None, engine.TEST_COVERAGE_CATEGORY, None),
+    (engine.TEST_LOOK_POLICY, "testing", None), (engine.TEST_LOOK_POLICY, engine.TEST_COVERAGE_CATEGORY, "a" * 40)])
+def test_v1_runs_other_candidates_and_other_revisions_get_no_cited_files(repo, policy, category, revision):
+    base, head = coverage_repo(repo)
+    snapshot = coverage_candidate(head, "tests/test_app.py", category=category)
+    if revision:
+        snapshot["evidence"][1]["revision"] = revision
+    expected = coverage_context(repo, base, head, {**snapshot, "category": "correctness"}, policy=None)
+    context = coverage_context(repo, base, head, snapshot, policy=policy)
+    assert context == {**expected, "finding": snapshot}
+    assert list(context["sources"]["current"]) == ["app.py"] and "test_app.py" not in context["diff"]
+
+
+def test_an_unknown_marker_stops_the_assessment_context(repo):
+    base, head = coverage_repo(repo)
+    with pytest.raises(ValueError, match="test look policy"):
+        coverage_context(repo, base, head, coverage_candidate(head, "tests/test_app.py"), policy="test-look/v3")
+
+
+def test_the_v2_context_rebuilds_identically(repo):
+    base, head = coverage_repo(repo)
+    snapshot = coverage_candidate(head, "tests/test_app.py")
+    assert coverage_context(repo, base, head, snapshot) == coverage_context(repo, base, head, snapshot)
+
+
+def test_cancellation_while_loading_a_cited_file_is_not_skipped(repo, monkeypatch):
+    base, head = coverage_repo(repo)
+
+    def stop(*args, **kwargs):
+        raise ReviewStopped("The review was cancelled.")
+
+    monkeypatch.setattr(verification, "read_requested_source", stop)
+    with pytest.raises(ReviewStopped):
+        coverage_context(repo, base, head, coverage_candidate(head, "tests/test_app.py"))
+
+
+def test_v2_skips_a_cited_file_over_the_preload_budget(repo):
+    large = "x = 1\n" * (assessment.MAX_CITED_TEST_BYTES // 6 + 1)
+    base, head = coverage_repo(repo, {"tests/test_large.py": large})
+    snapshot = coverage_candidate(head, "tests/test_large.py", "tests/test_app.py")
+    context = coverage_context(repo, base, head, snapshot)
+    assert list(context["sources"]["current"]) == ["app.py", "tests/test_app.py"]
+    assert "test_large.py" not in context["diff"]
