@@ -679,17 +679,22 @@ async def merge_findings(candidates, options, session, *, previous=(), stopped=l
     """Turn independently assessed candidates into findings; exact repeats and duplicates become one finding.
 
     `candidates` are all rows of one review in position order: `{"id", "snapshot", "result"}`, with `result`
-    None for a candidate without a verdict. `previous` are the findings of earlier reviews (`id` and `status`);
-    a candidate that repeats one keeps its ID, and the duplicate merge never touches it. The merge requests run
+    None for a candidate without a verdict, and IDs unique across reviews. `previous` lists every finding of
+    earlier reviews (`id` and `status`) and none of this one; a candidate that repeats one keeps its ID, and the
+    duplicate merge never touches it. The merge requests run
     in the assessment stage of `session`, only when `options` has a `_finding_merge_policy`.
 
     Returns `candidates` (copies, with the `finding_id` of each confirmed row and `duplicate_of` on merged rows),
     `findings` in position order and `stage_errors`. A new finding has the ID `finding-<candidate id>` of the
-    candidate that supplies it, without the `candidate-` prefix of Engine rows.
+    candidate that supplies it, without the `candidate-` prefix of Engine rows. A request that fails with a
+    `ValueError`, `TimeoutError` or `InferenceError` is a stage error; read the usage from the session. `stopped`
+    runs before each request only, so check it again before saving.
     """
     stopped = _cancelling(stopped)
     merge = finding_merge_policy(options)
-    result = {"candidates": [dict(row) for row in candidates], "findings": [], "stage_errors": []}
+    # Rows of an earlier call keep nothing of it: a merge that fails now must not leave its `duplicate_of`.
+    result = {"candidates": [{key: value for key, value in row.items() if key not in {"finding_id", "duplicate_of"}}
+                             for row in candidates], "findings": [], "stage_errors": []}
     sites, placed = {}, set()
     for row in result["candidates"]:
         if not row.get("result") or row["result"]["verdict"] != "confirmed":

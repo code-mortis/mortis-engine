@@ -744,7 +744,8 @@ A host can also run the workflows themselves on its own jobs and storage:
   `workflows.merge_findings(candidates, options, session, previous=...)` turns the rows, in position order,
   into findings: it keeps the IDs of earlier findings, joins exact repeats and, with
   `_finding_merge_policy`, merges near duplicates (`duplicate_of`). A failed merge request keeps its
-  findings and adds a `stage_errors` entry. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
+  findings and adds a `stage_errors` entry. `previous` holds every finding of earlier reviews and none of
+  this one. Check for a stop again before you save the result. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
   result arrives. With `second_pass = "parallel"`, a pass-2 result can arrive before the pass-1
   result of the same unit, and its unit can still fail in pass 1. Key saved results by unit and
   pass. A unit is covered when either pass completes; when pass 1 fails and pass 2 completes, the

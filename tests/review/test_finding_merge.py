@@ -10,6 +10,7 @@ from mortis_engine.history import History
 from mortis_engine.llm_http import InferenceError
 from mortis_engine.review import run_policy, source, workflows
 from mortis_engine.review.context import source_id
+from mortis_engine.review.errors import Cancelled
 from mortis_engine.review.settings import RepoSettings
 from mortis_engine.schemas import Response, Usage
 from mortis_engine.workflow import Session as WorkflowSession
@@ -343,6 +344,20 @@ def test_a_host_merges_its_own_assessed_candidates():
         ("rejected", None, None), ("failed", None, None), ("repeat", "finding-two", None)]
     assert [(item["id"], item["status"]) for item in result["findings"]] == [("finding-two", "open"), ("saved", "dismissed")]
     assert result["stage_errors"] == [] and all("finding_id" not in row for row in rows)
+    # Rows of an earlier call can go in again; a merge that now fails leaves no earlier `duplicate_of`.
+    again = asyncio.run(workflows.merge_findings(result["candidates"], MERGE, Session(lambda *_: {"groups": "bad"}),
+                                                 previous=[{"id": "saved", "status": "dismissed"}]))
+    assert [item["stage"] for item in again["stage_errors"]] == ["deduplication"]
+    assert not any("duplicate_of" in row for row in again["candidates"])
+
+
+def test_a_host_stop_during_the_merge_reaches_the_caller():
+    def stopped():
+        raise Cancelled("stopped")
+
+    with pytest.raises(Cancelled):
+        asyncio.run(workflows.merge_findings([host_row("one", 2), host_row("two", 3)], MERGE,
+                                             Session(lambda *_: pytest.fail("no request")), stopped=stopped))
 
 
 def test_a_host_run_without_the_marker_sends_no_merge_request():
