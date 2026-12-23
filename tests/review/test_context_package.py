@@ -10,10 +10,20 @@ from pydantic import ValidationError
 
 from mortis_engine import gateway
 from mortis_engine.history import History
-from mortis_engine.review import context_package, engine, planning, review_local, settings, snapshots
+from mortis_engine.review import (
+    affected_callers,
+    context_package,
+    engine,
+    planning,
+    python_signatures,
+    review_local,
+    settings,
+    snapshots,
+)
 from mortis_engine.review.errors import ReviewStopped
 from mortis_engine.review.settings import RepoSettings
 from mortis_engine.schemas import Response, Usage
+from mortis_engine.security_scans import context as security_context
 
 from .git_helpers import commit, git
 from .test_execution import CONNECTION, OPTIONS, final, plan
@@ -89,6 +99,20 @@ def test_selects_nearest_manifests_relative_imports_and_test_support(repo):
     cited = {row["path"] for row in payload["citation_sources"]}
     assert {"pkg/helpers.py", "tests/test_core.py"} <= cited
     assert next(item for item in core.sources if item["path"] == "pkg/helpers.py")["text"] == FILES["pkg/helpers.py"]
+
+
+def test_a_python_file_that_overflows_the_parser_does_not_stop_the_review(repo):
+    overflow = "from .helpers import helper\nx = " + "-" * 7000 + "1\n"  # `ast.parse` raises MemoryError.
+    change(repo, FILES | {"pkg/deep.py": overflow}, [*CHANGED, "pkg/deep.py"])
+    value, batches = packages(repo, context_package=True)
+    by_path = {batch.units[0].path: supplied(batch) for batch in batches}
+    assert by_path["pkg/deep.py"] == [("Gemfile", "manifest"), ("pyproject.toml", "manifest")]
+    assert ("pkg/helpers.py", "imports_file") in by_path["pkg/core.py"]  # The other files keep their package.
+    assert affected_callers._python_imports("pkg/deep.py", overflow, {"pkg.helpers": "pkg/helpers.py"}, lambda: False,
+                                            relative=True) == (None, None)
+    assert security_context._tree(overflow) is None
+    with pytest.raises(ValueError, match="requires parseable source"):
+        python_signatures.affected(repo, dict(os.environ), value.head_sha, value.head_sha, ["pkg/deep.py"], [], lambda: False)
 
 
 def test_files_already_in_the_batch_are_not_repeated(repo):

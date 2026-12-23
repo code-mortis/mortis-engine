@@ -130,7 +130,7 @@ def affected(repo, env, previous_head, head, modified, candidates, stopped):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", SyntaxWarning)
                 return ast.parse(text)
-        except (SyntaxError, ValueError, RecursionError) as exc:
+        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
             raise ValueError("Python caller inspection requires parseable source.") from exc
 
     changed = defaultdict(set)
