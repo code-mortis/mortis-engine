@@ -218,7 +218,7 @@ def _python_imports(path, text, modules, stopped, *, relative, scoped=False, nam
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
             tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None, None
     git_lines = [(0, 0)]
     has_cr = "\r" in text

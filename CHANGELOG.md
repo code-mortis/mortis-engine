@@ -4,9 +4,10 @@
 
 ## 0.1.23 - 2026-12-23
 
-Hosts that assess candidates on their own jobs can use the duplicate merge. The behavior of `mortis review` does not change.
+Hosts that assess candidates on their own jobs can use the duplicate merge. This release also fixes a crash on Python files that the parser cannot handle.
 
 - New function `mortis_engine.review.workflows.merge_findings(candidates, options, session, previous=(), stopped=...)`. It turns the independently assessed candidates of one review into findings with the rules that `mortis review` uses: a candidate that repeats an earlier finding keeps that ID, exact repeats become one finding, and with `_finding_merge_policy` in `options` near duplicates are merged with one request for each cluster. It returns copies of the candidates with `finding_id` and `duplicate_of`, the findings and the `stage_errors`. Before, only `postprocess` could run these rules.
+- Fixed: a Python file with very deep nesting, for example thousands of unary operators or `elif` branches, made `ast.parse` raise `MemoryError` and stopped the review. The context package, the affected-caller search, the incremental signature check and the source navigation of security scans now handle such a file like one with a syntax error. New reviews were exposed since 0.1.22, which turned on the context package by default.
 
 ## 0.1.22 - 2026-12-23
 

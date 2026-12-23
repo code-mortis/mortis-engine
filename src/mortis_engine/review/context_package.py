@@ -88,7 +88,7 @@ def _imports(path, text, available):
     if suffix in {".py", ".pyi"}:
         try:
             tree = ast.parse(text)
-        except (SyntaxError, ValueError, RecursionError):
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             return found
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level:
