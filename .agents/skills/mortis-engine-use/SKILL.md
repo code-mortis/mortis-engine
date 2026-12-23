@@ -135,6 +135,8 @@ Reviews also report `open_findings` (`{id, severity}` of current and earlier ope
 findings), `earlier_open_findings`, `fully_covered` and `verified_fixes`; use them
 for open counts and verified fixes instead of deriving them. Reports saved before
 0.1.21 lack these fields.
+A confirmed candidate with `duplicate_of` was merged into the finding with that ID;
+count it once. Reviews started before 0.1.22 do not merge duplicates.
 For branch review reuse, read `comparison` for the strategy and previous run ID.
 `coverage.completed` counts new analysis and `coverage.reused` records prior
 coverage. An unchanged skip links to the earlier report without new findings.

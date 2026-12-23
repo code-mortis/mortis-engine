@@ -340,8 +340,8 @@ same defect can come back as two candidates in other words; the duplicate merge 
 groups them. `[review].second_pass` accepts
 `"candidates"`, `"parallel"`, `true` and `false`. A review with `--incremental` or `--skip-unchanged` runs no second
 pass unless you select one, and a selected second pass uses the full comparison. `mortis config show`
-prints `"second_pass": null` when the repository does not set it. On the ReviewBench dev set the
-parallel look kept the quality of the `candidates` pass, took about a third less time and used about
+prints `"second_pass": null` when the repository does not set it. On the ReviewBench dev set, with
+`effort = "high"` and `concurrency = 4`, the parallel look kept the quality of the `candidates` pass, took about a third less time and used about
 25% more tokens. Resume retains the saved choice, and a run saved before a second-pass default keeps
 no second pass. A failed second pass preserves validated first-pass results and reports incomplete analysis.
 See [the measurements](docs/second-pass.md) for limits and live results. The offline replay suite and

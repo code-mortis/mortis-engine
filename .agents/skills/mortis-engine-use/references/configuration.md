@@ -170,7 +170,7 @@ A failed second pass keeps first-pass results and returns a partial report with
 `second_pass_*` entries in `errors`. In `parallel` mode either look can cover a unit; a failed
 first look covered by the second appears as `first_look_<error>` in `errors` and
 `first_look_error` in `second_pass.units`. A failed duplicate merge appears in `stage_errors`
-with the stage `deduplication`; the review keeps every finding of that file. Do not change the pass or increase limits as
+with the stage `deduplication`; the review keeps every finding of that cluster. Do not change the pass or increase limits as
 an implicit recovery step.
 
 ## Graph and secret rotation

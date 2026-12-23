@@ -7,11 +7,13 @@ measurement on ReviewBench `dev`.
 Evidence status: **Measured**, live engine runs and a live LLM judge, recorded in the
 companion `mortis-benchmarks` project (`reviewbench/results/README.md`, the 2026-12-13
 sections "parallel second look and context package" and "duplicate merge instruction v2").
-The code is on the engine branch `feat/parallel-discovery`, not merged and not released.
+The code was measured on the engine branch `feat/parallel-discovery` and merged to `main` on
+2026-12-14.
 
 ## The design
 
-All parts are opt-in settings or new-run policies. Saved runs keep their own behavior.
+All parts are new-run defaults or policies since the merge; they were opt-in
+when measured. Saved runs keep their own behavior.
 
 | Part | What it does | Commit |
 | --- | --- | --- |
@@ -95,6 +97,6 @@ stays an open goal. No engine run used v3.
 
 - 12 PRs and one judge pass per run. The judge varies by 1 to 2 golden TPs between passes
   of the same findings.
-- No run on the holdout set or on a large change with this design.
+- One run on the holdout set, against an older engine. No controlled comparison on a large change.
 - The design does not separate the effect of the parallel look from the context package.
 - No fresh engine run with `dedupe/v2`.

@@ -92,7 +92,7 @@ judge replaced human adjudication, each arm ran once, the measured cost exceeds 
 default ceiling of twice the baseline, and provider failures interrupted the holdout
 run. Latency was not measured under controlled conditions.
 
-## Live measurement of the default selection
+## Live measurement of the `candidates` selection
 
 On 2026-12-10 the `reviewbench` suite measured `--second-pass=candidates` on the dev set
 with a wheel built from Engine commit `11526bf`, two runs, against three one-pass runs of
