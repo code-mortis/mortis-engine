@@ -190,6 +190,9 @@ result = await workflows.verify_finding(repo, env, finding, original_sha, head_s
 
 `workflows.assess_candidate`, `generate_summary`, `generate_background`,
 `security_scans.service.scan` and `review.execution.execute` take the same session and
-`stopped`. `scan(on_unit=...)` and `execute(on_outcome=...)` report each result when it
+`stopped`. For an independent run, call
+`workflows.merge_findings(candidates, options, session, previous=...)` once after all
+candidates are assessed: it assigns `finding_id`, joins exact repeats and merges near
+duplicates when the options have `_finding_merge_policy`. `scan(on_unit=...)` and `execute(on_outcome=...)` report each result when it
 arrives. `scanner.use_identity_key(key)` and the `scanner.trivy` keywords select the
 identity secret and the Trivy installation of the host.

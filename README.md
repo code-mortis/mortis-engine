@@ -740,7 +740,11 @@ A host can also run the workflows themselves on its own jobs and storage:
   from the callback or from the session. It is never recorded as a failed unit.
 - **Units.** `workflows.verify_finding(repo, env, finding, original_sha, head_sha, options, session)` and
   `workflows.assess_candidate(repo, env, run, candidate, previous, session)` run one finding or one
-  candidate. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
+  candidate. After every candidate of an independent run is assessed,
+  `workflows.merge_findings(candidates, options, session, previous=...)` turns the rows, in position order,
+  into findings: it keeps the IDs of earlier findings, joins exact repeats and, with
+  `_finding_merge_policy`, merges near duplicates (`duplicate_of`). A failed merge request keeps its
+  findings and adds a `stage_errors` entry. `execute(on_outcome=...)` calls `on_outcome(unit_key, outcome, discovery_pass)` when a unit
   result arrives. With `second_pass = "parallel"`, a pass-2 result can arrive before the pass-1
   result of the same unit, and its unit can still fail in pass 1. Key saved results by unit and
   pass. A unit is covered when either pass completes; when pass 1 fails and pass 2 completes, the

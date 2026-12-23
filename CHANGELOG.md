@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.23 - 2026-12-23
+
+Hosts that assess candidates on their own jobs can use the duplicate merge. The behavior of `mortis review` does not change.
+
+- New function `mortis_engine.review.workflows.merge_findings(candidates, options, session, previous=(), stopped=...)`. It turns the independently assessed candidates of one review into findings with the rules that `mortis review` uses: a candidate that repeats an earlier finding keeps that ID, exact repeats become one finding, and with `_finding_merge_policy` in `options` near duplicates are merged with one request for each cluster. It returns copies of the candidates with `finding_id` and `duplicate_of`, the findings and the `stage_errors`. Before, only `postprocess` could run these rules.
+
 ## 0.1.22 - 2026-12-23
 
 New reviews run two independent discovery looks at the same time, assess candidates independently and merge duplicate findings. Saved runs keep the behavior they started with.
