@@ -651,12 +651,71 @@ async def _merge_duplicates(result, options, session, prior_ids, stopped):
                     row.update(finding_id=kept, duplicate_of=kept)
 
 
+def _finding_key(row):
+    """What makes two confirmed candidates one finding without a model: an earlier finding, or an exact repeat."""
+    snapshot, finding_id = row["snapshot"], row["result"]["finding_id"]
+    # The fields of assessment.exact_repeat, with a non-empty stripped anchor.
+    repeat = (snapshot["path"], snapshot.get("start_line"), snapshot.get("end_line"), snapshot.get("content"),
+              snapshot.get("existing_code", "").strip(), snapshot.get("source_sha"), snapshot.get("suggestion_code"))
+    return finding_id or (repeat if repeat[4] else row["id"])
+
+
+def _finding(row, finding_id, previous):
+    """The reported finding of a confirmed candidate; a recurring earlier finding carries its status over."""
+    finding = {**row["snapshot"], "id": finding_id, "assessment": row["result"], "status": "open"}
+    if not row["result"]["suggestion_supported"]:
+        finding["suggestion_code"] = ""
+    existing = next((item for item in previous if item["id"] == finding_id), None)
+    if existing:
+        finding["status"] = assessment_policy.status_on_recurrence(existing["status"])
+    return finding, existing
+
+
+def _new_finding_id(row):
+    return "finding-" + row["id"].removeprefix("candidate-")
+
+
+async def merge_findings(candidates, options, session, *, previous=(), stopped=lambda: False):
+    """Turn independently assessed candidates into findings; exact repeats and duplicates become one finding.
+
+    `candidates` are all rows of one review in position order: `{"id", "snapshot", "result"}`, with `result`
+    None for a candidate without a verdict, and IDs unique across reviews. `previous` lists every finding of
+    earlier reviews (`id` and `status`) and none of this one; a candidate that repeats one keeps its ID, and the
+    duplicate merge never touches it. The merge requests run
+    in the assessment stage of `session`, only when `options` has a `_finding_merge_policy`.
+
+    Returns `candidates` (copies, with the `finding_id` of each confirmed row and `duplicate_of` on merged rows),
+    `findings` in position order and `stage_errors`. A new finding has the ID `finding-<candidate id>` of the
+    candidate that supplies it, without the `candidate-` prefix of Engine rows. A request that fails with a
+    `ValueError`, `TimeoutError` or `InferenceError` is a stage error; read the usage from the session. `stopped`
+    runs before each request only, so check it again before saving.
+    """
+    stopped = _cancelling(stopped)
+    merge = finding_merge_policy(options)
+    # Rows of an earlier call keep nothing of it: a merge that fails now must not leave its `duplicate_of`.
+    result = {"candidates": [{key: value for key, value in row.items() if key not in {"finding_id", "duplicate_of"}}
+                             for row in candidates], "findings": [], "stage_errors": []}
+    sites, placed = {}, set()
+    for row in result["candidates"]:
+        if not row.get("result") or row["result"]["verdict"] != "confirmed":
+            continue
+        # Rows are placed in position order, so the lowest-position candidate supplies the finding.
+        finding_id = row["finding_id"] = sites.setdefault(_finding_key(row),
+                                                          row["result"]["finding_id"] or _new_finding_id(row))
+        if finding_id not in placed:
+            placed.add(finding_id)
+            result["findings"].append(_finding(row, finding_id, previous)[0])
+    if merge:
+        await _merge_duplicates(result, options, session, {item["id"] for item in previous}, stopped)
+    return result
+
+
 async def postprocess(repo, env, report, options, session, *, history=(), progress=lambda value: None,
                       continuous=True, stopped=lambda: False):
     """Assess candidates, retain history, optionally verify fixes and summarize pinned changes."""
     stopped = _cancelling(stopped)
     independent = assessment_order_policy(options)
-    merge = finding_merge_policy(options) and independent
+    finding_merge_policy(options)  # An unknown saved marker stops the run before any request.
     result = copy.deepcopy(report)
     result["settings"] = {key: value for key, value in options.items() if not key.startswith("_")}
     run, previous = _run(result, options, session), _history(history)
@@ -727,48 +786,32 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
         return _independent_batch(repo, env, run, waiting, previous, limit, active=active, blocked=blocked, rank=rank,
                                   renamed=renamed, stopped=stopped)
 
-    sites, unique = {}, set()
-
-    def finding_key(row):
-        snapshot, finding_id = row["snapshot"], row["result"]["finding_id"]
-        # The fields of assessment.exact_repeat, with a non-empty stripped anchor.
-        repeat = (snapshot["path"], snapshot.get("start_line"), snapshot.get("end_line"), snapshot.get("content"),
-                  snapshot.get("existing_code", "").strip(), snapshot.get("source_sha"), snapshot.get("suggestion_code"))
-        # shortcut: only exact repeats of new findings merge; semantic duplicates stay separate until measured.
-        return finding_id or (repeat if repeat[4] else row["id"])
+    unique = set()
 
     def place(row):
-        snapshot, assessment_result = row["snapshot"], row.get("result")
-        if assessment_result and assessment_result["verdict"] == "confirmed":
-            finding_id = assessment_result["finding_id"] or "finding-" + row["id"].removeprefix("candidate-")
-            if independent:
-                # Rows are placed in position order, so the lowest-position candidate supplies the finding.
-                finding_id = sites.setdefault(finding_key(row), finding_id)
-            finding = {**snapshot, "id": finding_id, "assessment": assessment_result, "status": "open"}
-            if not assessment_result["suggestion_supported"]:
-                finding["suggestion_code"] = ""
-            existing = next((item for item in previous["findings"] if item["id"] == finding_id), None)
-            if existing:
-                finding["status"] = assessment_policy.status_on_recurrence(existing["status"])
-            if finding_id not in finding_positions:
-                result["findings"].append(finding)
-                finding_positions[finding_id] = row["position"]
-            row["finding_id"] = finding_id
-            if existing is None and not independent:
-                created_findings[finding_id] = row["id"]
-                previous["findings"].append({"id": finding_id, "fingerprint": planning.fingerprint(snapshot),
-                    "snapshot": finding, "sha": report["head_sha"], "assessment": assessment_result,
-                    "status": "open", "review_sensitivity": options.get("review_sensitivity")})
-                if continuous:
-                    previous["findings"].sort(key=lambda item: finding_positions[item["id"]]
-                                              if item["id"] in created_findings else -1)
+        """Connected order only: a finding becomes history of the next candidates as soon as it is accepted."""
+        if not row.get("result") or row["result"]["verdict"] != "confirmed":
+            return
+        finding_id = row["finding_id"] = row["result"]["finding_id"] or _new_finding_id(row)
+        finding, existing = _finding(row, finding_id, previous["findings"])
+        if finding_id not in finding_positions:
+            result["findings"].append(finding)
+            finding_positions[finding_id] = row["position"]
+        if existing is None:
+            created_findings[finding_id] = row["id"]
+            previous["findings"].append({"id": finding_id, "fingerprint": planning.fingerprint(row["snapshot"]),
+                "snapshot": finding, "sha": report["head_sha"], "assessment": row["result"],
+                "status": "open", "review_sensitivity": options.get("review_sensitivity")})
+            if continuous:
+                previous["findings"].sort(key=lambda item: finding_positions[item["id"]]
+                                          if item["id"] in created_findings else -1)
 
     def accept(row):
         snapshot, assessment_result = row["snapshot"], row.get("result")
         if not independent:
             place(row)
         elif assessment_result and assessment_result["verdict"] == "confirmed":
-            unique.add(finding_key(row))
+            unique.add(_finding_key(row))
         if row["status"] == "failed":
             result["stage_errors"].append({"stage": "assessment", "candidate_id": row["id"], "error": row["error"]})
         result["candidates"].append(row)
@@ -789,15 +832,15 @@ async def postprocess(repo, env, report, options, session, *, history=(), progre
     await dispatch(pending, concurrency, select, assess_row, accept, continuous=continuous,
                    predecessors=dependencies, order=order)
     result["candidates"].sort(key=lambda item: item["position"])
-    if independent:
-        for row in result["candidates"]:
-            place(row)
     if continuous or independent:
-        result["findings"].sort(key=lambda item: finding_positions[item["id"]])
         result["stage_errors"].sort(key=lambda item: candidate_positions[item["candidate_id"]])
+    if independent:
+        merged = await merge_findings(result["candidates"], options, session, previous=previous["findings"], stopped=stopped)
+        result["candidates"], result["findings"] = merged["candidates"], merged["findings"]
+        result["stage_errors"].extend(merged["stage_errors"])
+    elif continuous:
+        result["findings"].sort(key=lambda item: finding_positions[item["id"]])
     prior_ids = {item["id"] for item in _history(history)["findings"]}
-    if merge:
-        await _merge_duplicates(result, options, session, prior_ids, stopped)
     observed = {item["id"] for item in result["findings"]}
     result["history"] = [{**item, "observation": "observed" if item["id"] in observed else "not_observed",
                           **({"status": "open"} if item["id"] in observed and item["status"] == "resolved" else {})}

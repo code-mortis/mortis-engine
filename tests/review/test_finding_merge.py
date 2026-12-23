@@ -10,6 +10,7 @@ from mortis_engine.history import History
 from mortis_engine.llm_http import InferenceError
 from mortis_engine.review import run_policy, source, workflows
 from mortis_engine.review.context import source_id
+from mortis_engine.review.errors import Cancelled
 from mortis_engine.review.settings import RepoSettings
 from mortis_engine.schemas import Response, Usage
 from mortis_engine.workflow import Session as WorkflowSession
@@ -315,3 +316,53 @@ def test_a_group_must_chain_within_the_window_by_its_own_members(repo, group, fi
     result, seen, _ = review(repo, lambda head: proposals(head, 2, 40, 80), MERGE, {"groups": [{"ids": group}]})
     assert len(seen) == 1 and len(result["findings"]) == findings
     assert [error["stage"] for error in result["stage_errors"]] == errors
+
+
+def host_row(identity, line, *, verdict="confirmed", finding_id=None, severity="medium", **snapshot):
+    return {"id": identity, "snapshot": {**candidate("a" * 40), "source_sha": "a" * 40, "start_line": line,
+                                         "end_line": line, "content": f"Problem {identity}", "severity": severity, **snapshot},
+            "result": None if verdict is None else decision(verdict=verdict, finding_id=finding_id, evidence=[],
+                                                            relationship="duplicate" if finding_id else "new")}
+
+
+def test_a_host_merges_its_own_assessed_candidates():
+    rows = [host_row("one", 2), host_row("two", 4, severity="high"), host_row("known", 5, finding_id="saved"),
+            host_row("rejected", 6, verdict="rejected"), host_row("failed", 7, verdict=None),
+            host_row("repeat", 4, severity="high", content="Problem two")]
+    seen = []
+
+    def respond(_stage, context):
+        seen.append([record["content"] for record in context["findings"]])
+        return {"groups": [{"ids": ["F1", "F2"]}]}
+
+    result = asyncio.run(workflows.merge_findings(rows, MERGE, Session(respond),
+                                                  previous=[{"id": "saved", "status": "dismissed"}]))
+    # The earlier finding never enters the request; the exact repeat merges without one.
+    assert seen == [["Problem one", "Problem two"]]
+    assert [(row["id"], row.get("finding_id"), row.get("duplicate_of")) for row in result["candidates"]] == [
+        ("one", "finding-two", "finding-two"), ("two", "finding-two", None), ("known", "saved", None),
+        ("rejected", None, None), ("failed", None, None), ("repeat", "finding-two", None)]
+    assert [(item["id"], item["status"]) for item in result["findings"]] == [("finding-two", "open"), ("saved", "dismissed")]
+    assert result["stage_errors"] == [] and all("finding_id" not in row for row in rows)
+    # Rows of an earlier call can go in again; a merge that now fails leaves no earlier `duplicate_of`.
+    again = asyncio.run(workflows.merge_findings(result["candidates"], MERGE, Session(lambda *_: {"groups": "bad"}),
+                                                 previous=[{"id": "saved", "status": "dismissed"}]))
+    assert [item["stage"] for item in again["stage_errors"]] == ["deduplication"]
+    assert not any("duplicate_of" in row for row in again["candidates"])
+
+
+def test_a_host_stop_during_the_merge_reaches_the_caller():
+    def stopped():
+        raise Cancelled("stopped")
+
+    with pytest.raises(Cancelled):
+        asyncio.run(workflows.merge_findings([host_row("one", 2), host_row("two", 3)], MERGE,
+                                             Session(lambda *_: pytest.fail("no request")), stopped=stopped))
+
+
+def test_a_host_run_without_the_marker_sends_no_merge_request():
+    session = Session(lambda *_: pytest.fail("no request"))
+    result = asyncio.run(workflows.merge_findings([host_row("one", 2), host_row("two", 3)], {}, session))
+    assert [item["id"] for item in result["findings"]] == ["finding-one", "finding-two"]
+    with pytest.raises(ValueError, match="finding merge policy is unsupported"):
+        asyncio.run(workflows.merge_findings([], {"_finding_merge_policy": "dedupe/v9"}, session))
