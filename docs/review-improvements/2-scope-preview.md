@@ -58,7 +58,8 @@ counts only; the preview does not print source, diffs, rules or credentials.
 admission can split or reject them later; graph enrichment, model-requested source,
 recovery, assessments, verification and summary requests are outside this count.
 No provider-specific estimate is made. The CLI rejects `--connection`, `--resume`,
-`--graph`, `--second-pass`, `--progress`, `--concurrency` and `--output` with preview;
+`--graph`, `--context-package`, `--second-pass`, `--progress`, `--concurrency` and `--output`
+with preview;
 redirect stdout to save its text or JSON. `--prompt-token-ceiling` requires preview.
 
 A file-limit block retains selected paths but leaves units and batches empty;

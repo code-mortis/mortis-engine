@@ -8,7 +8,7 @@ Evidence status: **Measured**. The values come from live engine runs and a live 
 recorded in the companion `mortis-benchmarks` project
 (`reviewbench/results/README.md`, section "Dev set, timed baseline and independent
 assessment (2026-12-13)", results `reviewbench-2026-12-13-dev-*.json`). The code is on the
-engine branch `feat/request-timing`. It is not merged and not released.
+engine branch `feat/request-timing`, on `main` since 2026-12-14.
 
 ## What was built
 
